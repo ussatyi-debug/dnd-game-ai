@@ -336,7 +336,10 @@ impl Session {
     fn party_fighters(&self) -> Vec<Fighter> {
         self.party
             .iter()
-            .filter(|c| c.location == self.scene.location || c.kind == CharacterKind::Player)
+            .filter(|c| {
+                c.kind == CharacterKind::Player
+                    || self.same_place(&c.location, &self.scene.location)
+            })
             .map(|c| Fighter {
                 name: c.name.clone(),
                 side: Side::Party,
@@ -429,9 +432,26 @@ impl Session {
                 }
                 None => self.new_combat(false),
             };
+            let names: Vec<String> = foes.iter().map(|f| fold(&f.name)).collect();
             for f in foes {
                 Self::add_to(&mut combat, f);
             }
+            // Черновой «Бандит» (инициатива общей подписью до начала боя) и «Бандит 1–3» из
+            // foes — одна группа: черновой участник без чисел уходит (сейв 30.11.2026).
+            let generic: Vec<String> = combat
+                .fighters
+                .iter()
+                .filter(|f| {
+                    let key = fold(&f.name);
+                    f.side == Side::Foe
+                        && f.source == "по броску инициативы"
+                        && !names.contains(&key)
+                        && names.iter().any(|n| n.starts_with(&format!("{key} ")))
+                })
+                .map(|f| f.name.clone())
+                .collect();
+            combat.fighters.retain(|f| !generic.contains(&f.name));
+            self.initiative.retain(|(n, _)| !generic.iter().any(|g| fold(g) == fold(n)));
             for f in combat.fighters.iter_mut().filter(|f| f.side == Side::Party) {
                 f.surprised |= party_surprised;
             }
@@ -494,12 +514,65 @@ impl Session {
             let i = combat.find(name).ok_or_else(|| {
                 EngineError::Combat(format!("в бою нет участника «{}»", name.trim()))
             })?;
+            let fell = combat.fighters[i].side == Side::Foe
+                && combat.fighters[i].status == FighterStatus::Active
+                && matches!(status, FighterStatus::Down | FighterStatus::Dead);
             combat.fighters[i].status = status;
-            let line = format!("{} — {}", combat.fighters[i].name, status.label());
+            let mut line = format!("{} — {}", combat.fighters[i].name, status.label());
             combat.push_log(line.clone());
+            if fell {
+                for blessing in self.dark_ones_blessing() {
+                    line.push_str(&format!("; {blessing}"));
+                }
+            }
             Ok(line)
         })();
         self.logged(result, Clone::clone, || "участник боя".into())
+    }
+
+    /// «Благословение Тёмного» (колдун-исчадие, решение владельца 30.11.2026): враг в бою пал —
+    /// члены отряда с умением в бою получают временные хиты: мод. ХАР + уровень колдуна (не
+    /// меньше 1), по текущему листу. Временные хиты не складываются — остаётся большее.
+    fn dark_ones_blessing(&mut self) -> Vec<String> {
+        let in_fight: Vec<String> = self
+            .combat
+            .iter()
+            .flat_map(|c| c.fighters.iter())
+            .filter(|f| f.side == Side::Party && f.status == FighterStatus::Active)
+            .map(|f| f.party_id.clone())
+            .filter(|id| !id.is_empty())
+            .collect();
+        let mut out = Vec::new();
+        for c in self.party.iter_mut().filter(|c| in_fight.contains(&c.id)) {
+            let warlock: u32 = c
+                .classes
+                .iter()
+                .filter(|cl| {
+                    let class = fold(&cl.class);
+                    let sub = cl.subclass.as_deref().map(fold).unwrap_or_default();
+                    (class.starts_with("колдун") || class == "warlock")
+                        && (sub.contains("исчади") || sub.contains("fiend"))
+                })
+                .map(|cl| cl.level)
+                .sum();
+            if warlock == 0 || c.hit_points.current == 0 {
+                continue;
+            }
+            let cha = c.abilities.modifier(crate::Ability::Charisma);
+            let amount =
+                u32::try_from((cha + i32::try_from(warlock).unwrap_or(0)).max(1)).unwrap_or(1);
+            if c.hit_points.temporary >= amount {
+                continue;
+            }
+            c.hit_points.temporary = amount;
+            out.push(format!("Благословение Тёмного: {} — {amount} временных хитов", c.name));
+        }
+        if let Some(combat) = self.combat.as_mut() {
+            for line in &out {
+                combat.push_log(line.clone());
+            }
+        }
+        out
     }
 
     /// Итог боя по состояниям участников.
@@ -704,14 +777,43 @@ impl Session {
             self.scene.mood = Mood::Battle;
             self.log("Бой открыт броском инициативы — ждём состав командой combat");
         }
+        // Член отряда («инициатива: Брокк») — участник отряда с листом, а не новый враг (сейв
+        // 30.11.2026: Брокк и Корвус попали во врагов, когда место записано по-разному).
+        let key = fold(name);
+        let member = self
+            .party
+            .iter()
+            .find(|c| {
+                let full = fold(&c.name);
+                full == key
+                    || full.split_whitespace().next() == Some(key.as_str())
+                    || c.id == name.trim()
+            })
+            .map(|c| Fighter {
+                name: c.name.clone(),
+                side: Side::Party,
+                source: "лист".into(),
+                ac: Some(c.armor_class),
+                hp_max: Some(c.hit_points.max),
+                party_id: c.id.clone(),
+                ..Fighter::default()
+            });
         if let Some(combat) = self.combat.as_mut() {
-            if combat.find(name).is_none() && !name.trim().is_empty() {
-                combat.fighters.push(Fighter {
-                    name: name.trim().into(),
-                    side: Side::Foe,
-                    source: "по броску инициативы".into(),
-                    ..Fighter::default()
-                });
+            match member {
+                Some(f) => {
+                    if combat.find(&f.name).is_none() {
+                        combat.fighters.push(f);
+                    }
+                }
+                None if combat.find(name).is_none() && !name.trim().is_empty() => {
+                    combat.fighters.push(Fighter {
+                        name: name.trim().into(),
+                        side: Side::Foe,
+                        source: "по броску инициативы".into(),
+                        ..Fighter::default()
+                    });
+                }
+                None => {}
             }
         }
     }
@@ -761,7 +863,10 @@ impl Session {
             .party
             .iter()
             .filter(|c| c.kind != CharacterKind::Familiar)
-            .filter(|c| c.location == self.scene.location || c.kind == CharacterKind::Player)
+            .filter(|c| {
+                c.kind == CharacterKind::Player
+                    || self.same_place(&c.location, &self.scene.location)
+            })
             .map(|c| c.level().clamp(1, 20))
             .collect();
         if levels.is_empty() {
@@ -951,6 +1056,56 @@ mod tests {
         assert!(!c.draft);
         assert_eq!(c.fighters.iter().filter(|f| f.name == "Вышибала").count(), 1);
         assert!(s.start_combat(vec![foe("Ещё", 4)], false, &[]).is_err());
+    }
+
+    #[test]
+    fn same_place_by_title_and_party_from_initiative() {
+        let mut s = session();
+        assert!(s.same_place("Каменный Брод, мельница", "Переправа «Каменный Брод»"));
+        assert!(!s.same_place("Вейденбург, Нижний Бастион", "Вейденбург, отель «Золотой Фазан»"));
+        s.scene.location = "Каменный Брод, мельница".into();
+        let brokk = s.party.iter().position(|c| c.name.starts_with("Брокк")).unwrap();
+        s.party[brokk].location = "Переправа «Каменный Брод»".into();
+        let corvus = s.party.iter().position(|c| c.name.starts_with("Корвус")).unwrap();
+        s.party[corvus].location = "Вейденбург".into();
+        // Брокк — на том же месте: в отряде боя; Корвус — по броску инициативы, тоже в отряде.
+        s.ensure_draft_combat("Бандит");
+        s.ensure_draft_combat("Корвус");
+        let c = s.combat().unwrap();
+        let side =
+            |name: &str| c.fighters.iter().find(|f| f.name.starts_with(name)).map(|f| f.side);
+        assert_eq!(side("Брокк"), Some(Side::Party));
+        assert_eq!(side("Корвус"), Some(Side::Party));
+        assert_eq!(side("Бандит"), Some(Side::Foe));
+        // «Бандит» из чернового боя и «Бандит 1–2» из foes — одна группа.
+        s.start_combat(vec![foe("Бандит 1", 11), foe("Бандит 2", 11)], false, &[]).unwrap();
+        let names: Vec<&str> =
+            s.combat().unwrap().fighters.iter().map(|f| f.name.as_str()).collect();
+        assert!(!names.contains(&"Бандит"), "{names:?}");
+        assert!(names.contains(&"Бандит 1") && names.contains(&"Бандит 2"));
+    }
+
+    #[test]
+    fn dark_ones_blessing_on_fallen_foe() {
+        let mut s = session();
+        s.character_mut("pc.nikis").unwrap().hit_points.temporary = 0;
+        s.start_combat(vec![foe("Бандит", 11), foe("Головорез", 32)], false, &[]).unwrap();
+        let line = s.set_fighter("Бандит", FighterStatus::Dead).unwrap();
+        let nikis = s.character("pc.nikis").unwrap();
+        let warlock: u32 =
+            nikis.classes.iter().filter(|c| c.class == "Колдун").map(|c| c.level).sum();
+        let expected =
+            u32::try_from(nikis.abilities.modifier(crate::Ability::Charisma)).unwrap() + warlock;
+        assert_eq!(nikis.hit_points.temporary, expected);
+        assert!(
+            line.contains(&format!("Благословение Тёмного: Сэр Никис Стрэндж — {expected}")),
+            "{line}"
+        );
+        // Повторно (мёртв → мёртв) и при уже полных временных хитах — без начисления.
+        let again = s.set_fighter("Бандит", FighterStatus::Dead).unwrap();
+        assert!(!again.contains("Благословение"));
+        let other = s.set_fighter("Головорез", FighterStatus::Down).unwrap();
+        assert!(!other.contains("Благословение"), "{other}");
     }
 
     #[test]

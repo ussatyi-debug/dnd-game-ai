@@ -25,6 +25,8 @@ pub enum HpChange {
     Heal(u32),
     /// Временные хиты: не складываются, остаётся большее значение.
     Temporary(u32),
+    /// Снять временные хиты (начислены по ошибке).
+    ClearTemporary,
 }
 
 /// Изменения сцены. `None` — без изменений.
@@ -291,6 +293,10 @@ impl Session {
                 HpChange::Temporary(n) => {
                     hp.temporary = hp.temporary.max(n);
                     format!("временные хиты {n}")
+                }
+                HpChange::ClearTemporary => {
+                    hp.temporary = 0;
+                    "временные хиты сняты".to_string()
                 }
             };
             Ok((*hp, text))

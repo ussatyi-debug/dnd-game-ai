@@ -3,6 +3,7 @@ import {
   aiListModels,
   aiSelectModel,
   aiSelectUpdateModel,
+  aiSetClaudeEffort,
   aiSetKey,
   aiSettings,
   errorText,
@@ -186,6 +187,14 @@ export default function AiSettingsWindow({
           ? `Второй шаг ведёт ${next.update_model}`
           : "Второй шаг ведёт та же модель, что и мастера",
       );
+    });
+  }
+
+  function selectEffort(effort: string) {
+    void run(async () => {
+      const next = await aiSetClaudeEffort(effort);
+      apply(next);
+      setStatus("Глубина размышлений Claude сохранена — следующий ответ даст с ней");
     });
   }
 
@@ -382,6 +391,29 @@ export default function AiSettingsWindow({
                 Двухшаговый ход: второй запрос только переводит готовый рассказ в команды движка (хиты, предметы,
                 записи), сильная модель ему не нужна — дешёвая заметно снижает цену хода. Если выбранная модель не
                 ответит, второй шаг повторит модель мастера.
+              </p>
+            </section>
+          )}
+
+          {app && tab === "anthropic" && settings?.provider === "anthropic" && (
+            <section className="space-y-2">
+              <h3 className="font-medium">Глубина размышлений Claude</h3>
+              <select
+                value={settings.claude_effort ?? ""}
+                onChange={(e) => selectEffort(e.target.value)}
+                disabled={busy}
+                aria-label="Глубина размышлений Claude"
+                className="w-full rounded-md border border-edge bg-ink px-3 py-2 text-sm text-parchment"
+              >
+                <option value="">По умолчанию — низкая у Fable, Opus, Sonnet; Haiku — как у модели</option>
+                <option value="low">Низкая — быстрее и дешевле</option>
+                <option value="medium">Средняя</option>
+                <option value="high">Высокая — дольше, точнее в сложных боях</option>
+                <option value="default">Как у модели</option>
+              </select>
+              <p className="text-xs text-muted">
+                Модель думает перед ответом: глубже — дольше и дороже, но точнее держит правила и команды движка.
+                Fable, Opus и Sonnet показывают рассказ по мере написания.
               </p>
             </section>
           )}

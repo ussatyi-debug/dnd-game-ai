@@ -217,7 +217,15 @@ pub struct AiSettings {
     /// Нет записи — дешёвая модель по умолчанию ([`default_update_model`]).
     #[serde(default)]
     pub update_models: BTreeMap<Provider, String>,
+    /// Глубина размышлений Claude: "low", "medium", "high", "default" (как у модели); нет
+    /// записи — низкая у сильных моделей (Fable, Opus, Sonnet), у Haiku — как у модели.
+    #[serde(default)]
+    pub claude_effort: Option<String>,
 }
+
+/// Сколько ждать ответа модели: долгие ходы сильных моделей шли дольше прежних 2 минут и
+/// обрывались «error sending request» (тест 29.11.2026).
+pub const REQUEST_TIMEOUT_SECS: u64 = 300;
 
 /// Дешёвая модель второго шага по умолчанию: шаг только переводит готовый рассказ в команды,
 /// сильная модель ему не нужна. Если модель недоступна, второй шаг повторяется моделью мастера.
@@ -252,6 +260,8 @@ pub struct AiSettingsView {
     pub key_hint: Option<String>,
     /// Все провайдеры: подключён ли, есть ли ключ.
     pub providers: Vec<ProviderView>,
+    /// Глубина размышлений Claude (`None` — по умолчанию: низкая у сильных моделей).
+    pub claude_effort: Option<String>,
     /// Модель второго шага активного провайдера (`None` — та же, что у мастера).
     pub update_model: Option<String>,
     /// Модель второго шага по умолчанию для активного провайдера.
@@ -300,6 +310,7 @@ impl AiSettings {
                 .collect(),
             update_model: self.update_model(),
             update_model_default: default_update_model(self.provider),
+            claude_effort: self.claude_effort.clone(),
         }
     }
 
@@ -311,6 +322,12 @@ impl AiSettings {
             Some(m) => Some(m.trim().to_string()),
             None => default_update_model(self.provider).map(Into::into),
         }
+    }
+
+    /// Глубина размышлений Claude: "low", "medium", "high", "default"; пустая — по умолчанию.
+    pub fn set_claude_effort(&mut self, effort: &str) {
+        let effort = effort.trim();
+        self.claude_effort = (!effort.is_empty()).then(|| effort.to_string());
     }
 
     /// Выбрать модель второго шага провайдера; пустая строка — та же, что у мастера.
@@ -418,6 +435,20 @@ pub async fn chat(
     json_mode: bool,
     cache_upto: Option<usize>,
 ) -> Result<MasterReply, String> {
+    chat_with(client, settings, system_parts, history, json_mode, cache_upto, None).await
+}
+
+/// Как [`chat`]; `sink` — потоковый ответ: у сильных моделей Claude текст уходит игроку по
+/// мере написания (решение владельца 30.11.2026), у остальных — не используется.
+pub async fn chat_with(
+    client: &reqwest::Client,
+    settings: &AiSettings,
+    system_parts: &[String],
+    history: &[ChatMessage],
+    json_mode: bool,
+    cache_upto: Option<usize>,
+    sink: anthropic::TextSink<'_>,
+) -> Result<MasterReply, String> {
     let model = settings.model.clone().ok_or("Выберите модель в меню «Модели ИИ»")?;
     let key = settings.key().ok_or("Введите API-ключ в меню «Модели ИИ»")?;
     let joined = system_parts.join("\n");
@@ -434,7 +465,19 @@ pub async fn chat(
                 openai::generate(client, key, &model, system, history, json_mode).await
             }
             Provider::Anthropic => {
-                anthropic::generate(client, key, &model, system_parts, history, cache_upto).await
+                let effort = anthropic::effort_for(&model, settings.claude_effort.as_deref());
+                let sink = sink.filter(|_| !json_mode && anthropic::is_strong(&model));
+                anthropic::generate(
+                    client,
+                    key,
+                    &model,
+                    system_parts,
+                    history,
+                    cache_upto,
+                    effort.as_deref(),
+                    sink,
+                )
+                .await
             }
             Provider::Local => {
                 ollama::generate(client, key, &model, system, history, json_mode).await

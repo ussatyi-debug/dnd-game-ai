@@ -461,8 +461,48 @@ pub(crate) fn commands(block: &str) -> Vec<Result<Value, String>> {
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
-        .map(|l| serde_json::from_str::<Value>(l).map_err(|_| format!("не JSON: {l}")))
+        .map(|l| {
+            serde_json::from_str::<Value>(l)
+                .or_else(|_| repair_cut(l).ok_or(()))
+                .map_err(|()| format!("не JSON: {l}"))
+        })
         .collect()
+}
+
+/// Команда, оборванная на полуслове (ответ модели обрезан по длине: «…размягч»): движок
+/// закрывает строку и скобки; обрезанный текст помечается «…».
+fn repair_cut(line: &str) -> Option<Value> {
+    if !line.starts_with('{') {
+        return None;
+    }
+    let mut stack = Vec::new();
+    let (mut in_str, mut escaped) = (false, false);
+    for c in line.chars() {
+        match (in_str, escaped, c) {
+            (true, true, _) => escaped = false,
+            (true, false, '\\') => escaped = true,
+            (true, false, '"') => in_str = false,
+            (true, false, _) => {}
+            (false, _, '"') => in_str = true,
+            (false, _, '{') => stack.push('}'),
+            (false, _, '[') => stack.push(']'),
+            (false, _, '}' | ']') => {
+                stack.pop();
+            }
+            _ => {}
+        }
+    }
+    if !in_str && stack.is_empty() {
+        return None;
+    }
+    let mut fixed = line.trim_end_matches('\\').to_string();
+    if in_str {
+        fixed.push_str("…\"");
+    }
+    while let Some(c) = stack.pop() {
+        fixed.push(c);
+    }
+    serde_json::from_str::<Value>(&fixed).ok().filter(|v| v.get("cmd").is_some())
 }
 
 fn text_field<'a>(cmd: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -913,6 +953,8 @@ fn run(session: &mut Session, cmd: &Value) -> Result<String, String> {
                 HpChange::Damage(n)
             } else if let Some(n) = positive(cmd, "heal")? {
                 HpChange::Heal(n)
+            } else if int_field(cmd, "temp") == Some(0) {
+                HpChange::ClearTemporary
             } else if let Some(n) = positive(cmd, "temp")? {
                 HpChange::Temporary(n)
             } else {
@@ -1147,8 +1189,23 @@ fn command_name(cmd: &Value) -> String {
 fn run_blocks(session: &mut Session, blocks: &[String], skip_repeats: bool) -> Vec<MasterAction> {
     let mut actions = Vec::new();
     let mut deferred: Vec<(usize, Value)> = Vec::new();
-    for block in blocks {
-        for cmd in commands(block) {
+    let mut all: Vec<Result<Value, String>> = blocks.iter().flat_map(|b| commands(b)).collect();
+    // `combat set` / `add` раньше `combat start` в том же ходу — «боя нет» (лог 29.11.2026):
+    // начало боя выполняется первым из команд боя.
+    let combat_kind = |c: &Result<Value, String>| -> Option<bool> {
+        let v = c.as_ref().ok().filter(|v| command_name(v) == "combat")?;
+        Some(v.get("start").and_then(Value::as_bool) == Some(true) || v.get("foes").is_some())
+    };
+    let start = all.iter().position(|c| combat_kind(c) == Some(true));
+    let other = all.iter().position(|c| combat_kind(c) == Some(false));
+    if let (Some(start), Some(other)) = (start, other) {
+        if other < start {
+            let cmd = all.remove(start);
+            all.insert(other, cmd);
+        }
+    }
+    {
+        for cmd in all {
             if skip_repeats {
                 if let Ok(cmd) = &cmd {
                     let key = command_key(cmd);
@@ -1854,5 +1911,18 @@ mod tests {
             .proficiencies
             .iter()
             .any(|l| l.text == "Общий, Бездны"));
+    }
+
+    #[test]
+    fn cut_command_is_repaired_and_combat_start_goes_first() {
+        let cut = r#"{"cmd":"note","layer":"master","kind":"secret","title":"Проходка","text":"Заклинатель камня раз в полчаса размягч"#;
+        let cmds = commands(cut);
+        let v = cmds[0].as_ref().unwrap();
+        assert_eq!(v["text"].as_str().unwrap(), "Заклинатель камня раз в полчаса размягч…");
+        assert!(commands("{\"cmd\":\"note\" мусор").iter().all(Result::is_err));
+        let mut s = session();
+        let reply = "Бандит падает.\n```engine\n{\"cmd\":\"combat\",\"set\":{\"name\":\"Бандит\",\"status\":\"down\"}}\n{\"cmd\":\"combat\",\"start\":true,\"foes\":[{\"name\":\"Бандит\",\"role\":\"бандит\"}]}\n```";
+        let turn = apply_directives(&mut s, reply);
+        assert!(turn.actions.iter().all(|a| a.ok), "{:?}", turn.actions);
     }
 }

@@ -999,6 +999,8 @@ export interface AiSettingsView {
   update_model?: string | null;
   /** Дешёвая модель второго шага по умолчанию для активного провайдера. */
   update_model_default?: string | null;
+  /** Глубина размышлений Claude: "low" | "medium" | "high" | "default"; `null` — по умолчанию. */
+  claude_effort?: string | null;
 }
 
 export interface ProviderView {
@@ -1081,6 +1083,12 @@ export async function aiSelectModel(provider: Provider, model: string): Promise<
 export async function aiSelectUpdateModel(provider: Provider, model: string): Promise<AiSettingsView> {
   if (!isTauri()) return webAiSettings();
   return invoke<AiSettingsView>("ai_select_update_model", { provider, model });
+}
+
+/** Глубина размышлений Claude; пустая строка — по умолчанию (низкая у Fable, Opus, Sonnet). */
+export async function aiSetClaudeEffort(effort: string): Promise<AiSettingsView> {
+  if (!isTauri()) return webAiSettings();
+  return invoke<AiSettingsView>("ai_set_claude_effort", { effort });
 }
 
 export function aiListModels(provider: Provider): Promise<ModelInfo[]> {

@@ -263,14 +263,143 @@ fn capitalized(text: &str) -> String {
 /// Бросок героя по полю `what` команд `expect_roll` и `roll_total` и по заявке игрока: навык,
 /// «спасбросок ЛОВ» ("save:dex"), характеристика, «инициатива», «атака: <оружие/заклинание>»,
 /// «урон: <оружие/заклинание>». Модификатор — из листа героя.
+#[cfg(test)]
 pub(crate) fn hero_roll(session: &Session, what: &str) -> Result<SheetRoll, String> {
+    hero_roll_at(session, what, 0)
+}
+
+/// Круг ячейки в поле what: «(5 круг)», «5 круг», «круг 5». Строка без него.
+fn circle_in(what: &str) -> (String, u8) {
+    let words: Vec<&str> = what.split_whitespace().collect();
+    for (i, w) in words.iter().enumerate() {
+        if !w.trim_matches(|c: char| !c.is_alphanumeric()).starts_with("круг") {
+            continue;
+        }
+        let digit = |x: &str| x.trim_matches(|c: char| !c.is_ascii_digit()).parse::<u8>().ok();
+        let level = i
+            .checked_sub(1)
+            .and_then(|j| digit(words[j]).map(|l| (j, l)))
+            .or_else(|| words.get(i + 1).and_then(|x| digit(x)).map(|l| (i + 1, l)));
+        if let Some((j, level)) = level.filter(|(_, l)| (1..=9).contains(l)) {
+            let rest: Vec<&str> = words
+                .iter()
+                .enumerate()
+                .filter(|(k, _)| *k != i && *k != j)
+                .map(|(_, x)| *x)
+                .collect();
+            let rest = rest.join(" ").replace("()", "");
+            let rest = rest.trim_matches(|c: char| c == '(' || c == ')' || c.is_whitespace());
+            return (rest.to_string(), level);
+        }
+    }
+    (what.to_string(), 0)
+}
+
+/// Заклинание героя по названию или id (заговоры, готовые, книга, дарованные): заклинание,
+/// бонус атаки заклинанием и круг по умолчанию (магия договора — круг ячеек договора).
+fn hero_spell(
+    c: &dnd_engine::Character,
+    name: &str,
+) -> Option<(&'static dnd_engine::SpellMeta, i32, u8)> {
+    let name = fold(name);
+    if name.chars().count() < 3 {
+        return None;
+    }
+    let book = c.spellbook()?;
+    let pact = c.spellcasting.as_ref().map(|s| s.pact_level()).unwrap_or(0);
+    let mut known: Vec<(String, String, i32, u8)> = Vec::new();
+    for caster in &book.casters {
+        let is_pact = caster.progression == dnd_engine::Progression::Pact;
+        for e in caster.cantrips.iter().chain(&caster.spells).chain(&caster.spellbook) {
+            let level = if is_pact && e.level > 0 { pact.max(e.level) } else { e.level };
+            known.push((e.id.clone(), fold(&e.name), caster.attack_bonus, level));
+        }
+    }
+    let bonus = book.casters.iter().map(|c| c.attack_bonus).max().unwrap_or(0);
+    for g in &book.granted {
+        known.push((
+            g.spell.id.clone(),
+            fold(&g.spell.name),
+            bonus,
+            g.cast_level.max(g.spell.level),
+        ));
+    }
+    let hit = known.iter().find(|(id, n, _, _)| *id == name || *n == name).or_else(|| {
+        known.iter().find(|(_, n, _, _)| n.contains(&name) || name.contains(n.as_str()))
+    })?;
+    Some((dnd_engine::spell(&hit.0)?, hit.2, hit.3))
+}
+
+/// Кубы заклинания по механике каталога («Действие; спасбросок Ловкости; 8d6; выше круга: 1d6»)
+/// на круге ячейки; заговор — по уровню героя (кроме Мистического заряда: у него лучи).
+fn spell_dice(meta: &dnd_engine::SpellMeta, level: u8, hero_level: u32) -> (String, i32) {
+    let parts: Vec<&str> = meta.mech.split(';').map(str::trim).collect();
+    let dice_of = |text: &str| -> Option<DiceExpr> {
+        let head = text.split(',').next().unwrap_or("").trim();
+        let expr = DiceExpr::parse(head).ok()?;
+        expr.terms().iter().any(|t| matches!(t, dnd_engine::Term::Dice { .. })).then_some(expr)
+    };
+    let Some(base) = parts.iter().filter(|p| !p.starts_with("выше")).find_map(|p| dice_of(p))
+    else {
+        return (String::new(), 0);
+    };
+    let upcast =
+        parts.iter().find_map(|p| p.strip_prefix("выше круга:").and_then(|r| dice_of(r.trim())));
+    let mut groups: Vec<(u32, u32)> = Vec::new();
+    let mut bonus = 0i64;
+    for term in base.terms() {
+        match term {
+            dnd_engine::Term::Dice { count, sides, negative: false } => {
+                groups.push((*count, *sides))
+            }
+            dnd_engine::Term::Flat { value } => bonus += value,
+            dnd_engine::Term::Dice { .. } => {}
+        }
+    }
+    if meta.level == 0 && meta.id != "eldritch-blast" {
+        let tier = 1
+            + u32::from(hero_level >= 5)
+            + u32::from(hero_level >= 11)
+            + u32::from(hero_level >= 17);
+        if let Some(first) = groups.first_mut() {
+            first.0 *= tier;
+        }
+    }
+    if let Some(up) = upcast.filter(|_| level > meta.level) {
+        let extra = u32::from(level - meta.level);
+        for term in up.terms() {
+            if let dnd_engine::Term::Dice { count, sides, negative: false } = term {
+                match groups.iter_mut().find(|g| g.1 == *sides) {
+                    Some(g) => g.0 += count * extra,
+                    None => groups.push((count * extra, *sides)),
+                }
+            }
+        }
+    }
+    let dice = groups.iter().map(|(c, s)| format!("{c}d{s}")).collect::<Vec<_>>().join("+");
+    (dice, i32::try_from(bonus).unwrap_or(0))
+}
+
+/// Бросок героя, как [`hero_roll`], с кругом ячейки для заклинания (0 — по листу).
+pub(crate) fn hero_roll_at(session: &Session, what: &str, level: u8) -> Result<SheetRoll, String> {
     const HELP: &str = "what — навык («Внимательность»), «спасбросок ЛОВ», характеристика \
 («Сила»), «инициатива», «атака: <оружие или заклинание>», «урон: <оружие или заклинание>»";
     let (id, _) = hero(session).ok_or("в отряде нет героя игрока")?;
-    let w = fold(what);
+    let (w, circle) = circle_in(&fold(what));
+    let level = if level > 0 { level } else { circle };
     if w.is_empty() {
         return Err(format!("нет поля «what»: {HELP}"));
     }
+    // «Палящий луч: урон» — то же, что «урон: Палящий луч».
+    let w = match w.split_once(':') {
+        Some((head, tail))
+            if ["урон", "атак", "лечен"].iter().any(|k| tail.trim().starts_with(k))
+                && !["урон", "атак", "лечен", "спас"].iter().any(|k| head.starts_with(k)) =>
+        {
+            format!("{}: {}", tail.trim(), head.trim())
+        }
+        _ => w,
+    };
     let after = |s: &str| -> String {
         match s.split_once(':') {
             Some((_, r)) => r.trim().to_string(),
@@ -285,24 +414,53 @@ pub(crate) fn hero_roll(session: &Session, what: &str) -> Result<SheetRoll, Stri
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .collect();
-    if w.starts_with("урон") || w.starts_with("damage:") {
+    let heal = w.starts_with("лечен");
+    if w.starts_with("урон") || w.starts_with("damage:") || heal {
         let name = after(&w);
         let c = session.character(&id).map_err(|e| e.to_string())?;
-        let attack = c
+        let kind = if heal { "лечение" } else { "урон" };
+        if let Some(attack) = c
             .details()
             .attacks
             .into_iter()
             .find(|a| !name.is_empty() && fold(&a.name).contains(&name))
-            .ok_or_else(|| {
-                format!("у {} нет атаки «{name}»: урон: <оружие или заклинание из листа>", c.name)
-            })?;
-        let (dice, bonus) = damage_parts(&attack.damage);
+        {
+            let (dice, bonus) = damage_parts(&attack.damage);
+            return Ok(SheetRoll {
+                label: format!("{kind}: {}", attack.name),
+                modifier: bonus,
+                d20: false,
+                dice,
+            });
+        }
+        let (meta, _, default_level) = hero_spell(c, &name).ok_or_else(|| {
+            format!(
+                "у {} нет атаки или заклинания «{name}»: {kind}: <оружие или заклинание из листа>",
+                c.name
+            )
+        })?;
+        let level = if level > 0 { level.max(meta.level) } else { default_level };
+        let (dice, bonus) = spell_dice(meta, level, c.level());
+        let circle = if meta.level > 0 { format!(" ({level} круг)") } else { String::new() };
         return Ok(SheetRoll {
-            label: format!("урон: {}", attack.name),
+            label: format!("{kind}: {}{circle}", meta.name),
             modifier: bonus,
             d20: false,
             dice,
         });
+    }
+    if w.starts_with("атак") || w.starts_with("attack:") {
+        let name = after(&w);
+        if let Err(weapon) = check_modifier(session, &id, &format!("attack:{name}")) {
+            let c = session.character(&id).map_err(|e| e.to_string())?;
+            let (meta, bonus, _) = hero_spell(c, &name).ok_or(weapon)?;
+            return Ok(SheetRoll {
+                label: format!("атака: {}", meta.name),
+                modifier: bonus,
+                d20: true,
+                dice: String::new(),
+            });
+        }
     }
     let check = if w.starts_with("save:") || w.starts_with("attack:") || w == "initiative" {
         w.clone()
@@ -672,6 +830,9 @@ pub fn run_rolls(session: &mut Session, reply: &str) -> Option<RollRound> {
 потом команды: ответ из одних команд игрок увидит как оборванный рассказ.\n",
         );
     }
+    feedback.push_str(
+        "Игроку не пиши о движке, командах и проверках («сверяю, как движок…»): только рассказ.\n",
+    );
     feedback.push_str("Не запрашивай эти же броски и сведения повторно.");
     let carried = if carried.is_empty() {
         String::new()
@@ -693,6 +854,18 @@ pub struct PoolTurn {
     pub commands: String,
     /// Отклонённые броски: мастер бросил за героя.
     pub refused: Vec<String>,
+}
+
+/// Число броска в рассказе. Бросок с подписью на отдельной строке («[[1d20+2 | инициатива:
+/// Бандит 1]]» столбиком) — с подписью: «инициатива: Бандит 1 — 16», а не голое число.
+fn push_value(out: &mut String, rest: &str, label: Option<&str>, value: i64) {
+    let line_start = out.rfind('\n').map_or(0, |i| i + 1);
+    let before = out[line_start..].trim_matches(|c: char| c.is_whitespace() || "-*•>".contains(c));
+    let after = rest.split('\n').next().unwrap_or("").trim();
+    match label.filter(|_| before.is_empty() && (after.is_empty() || after == ".")) {
+        Some(l) => out.push_str(&format!("{l} — {value}")),
+        None => out.push_str(&value.to_string()),
+    }
 }
 
 /// Выражения пула кубов в рассказе мастера: `[[1d20+5]]` — бросок, `[[2d6+3 > pc.nikis]]` —
@@ -784,7 +957,7 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
             initiative.and_then(|n| session.initiative_of(n).map(|v| (n, v)))
         {
             if !hidden {
-                out.push_str(&value.to_string());
+                push_value(&mut out, rest, label, value);
             }
             let line = format!("инициатива: {name} — уже брошена: {value} (не перебрасывается)");
             session.log(format!("Бросок мастера: {line}"));
@@ -795,7 +968,7 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
         if let (Some(name), Ok(value)) = (initiative, expression.parse::<i64>()) {
             session.note_initiative(name, value);
             if !hidden {
-                out.push_str(&value.to_string());
+                push_value(&mut out, rest, label, value);
             }
             let line = format!("инициатива: {name} — {value}");
             session.log(format!("Бросок мастера: {line}"));
@@ -805,7 +978,7 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
         // Число вместо выражения с подписью — итог игрока (урон, атака героя): не бросается.
         if let (Some(l), Ok(value)) = (parsed.as_ref(), expression.parse::<i64>()) {
             if !hidden {
-                out.push_str(&value.to_string());
+                push_value(&mut out, rest, label, value);
             }
             let target_name = match target {
                 Some(t) => find_character(session, t)
@@ -864,7 +1037,7 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
         };
         let total = roll.total.max(0);
         if !hidden {
-            out.push_str(&total.to_string());
+            push_value(&mut out, rest, label, total);
         }
         if let Some(name) = initiative {
             session.note_initiative(name, total);
@@ -942,6 +1115,26 @@ fn initiative_name(label: &str) -> Option<&str> {
 /// Броски d20 в тексте мастера, которых движок не делал в этом ходу и которых нет в заявке
 /// игрока: «d20 17», «к20: 17», «d20 (17)». Модификаторы вида «1d20+5» не считаются.
 /// `rolled` — значения кубов, брошенных движком в этом ходу ([`rolled_faces`]).
+/// Как [`fabricated_rolls`], но итоги и кубы бросков игрока этого хода («[БРОСОК ИГРОКА]»)
+/// — не выдумка: мастер повторяет их в рассказе («Ваша инициатива — 17»).
+pub fn fabricated_rolls_for(
+    session: &Session,
+    text: &str,
+    rolled: &[u32],
+    player_text: &str,
+) -> Vec<String> {
+    let mut allowed = rolled.to_vec();
+    if let Some(roll) = session.turn_ask().roll.as_ref() {
+        allowed.extend(
+            roll.totals()
+                .into_iter()
+                .chain(roll.dice.iter().copied())
+                .filter_map(|n| u32::try_from(n).ok()),
+        );
+    }
+    fabricated_rolls(text, &allowed, player_text)
+}
+
 pub fn fabricated_rolls(text: &str, rolled: &[u32], player_text: &str) -> Vec<String> {
     let allowed: Vec<u32> = rolled.iter().copied().chain(numbers(player_text)).collect();
     let lower = text.to_lowercase();

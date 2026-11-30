@@ -78,6 +78,12 @@ export function stressMarks(text: string): string {
   return text.replace(/([аеёиоуыэюяАЕЁИОУЫЭЮЯ])\+/g, "$1\u0301");
 }
 
+/** Ударения для Яндекс SpeechKit: он понимает «+» перед ударной гласной («Н+икис»), а знак
+ *  ударения U+0301 пропускает (тест 29.11.2026). */
+export function yandexStress(text: string): string {
+  return text.replace(/([аеёиоуыэюяАЕЁИОУЫЭЮЯ])\u0301/g, "+$1");
+}
+
 export const DEFAULT_CHARACTERS: CharacterVoice[] = [
   { name: "Никис", gender: "m" },
   { name: "Корвус", gender: "m" },
@@ -549,7 +555,8 @@ class TtsPlayer {
     } else {
       const model = settings.models[engine] ?? "";
       if (!model) throw new Error("Выберите модель озвучки в настройках.");
-      bytes = await cloudSynth(engine, model, voice, part.text, settings.rate);
+      const text = engine === "yandex" ? yandexStress(part.text) : part.text;
+      bytes = await cloudSynth(engine, model, voice, text, settings.rate);
     }
     return decodeAudio(ctx, bytes);
   }

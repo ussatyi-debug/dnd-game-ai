@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { stripEngineBlocks, type SheetProposal, type UndoInfo } from "../lib/engine";
 import { enterSends } from "../lib/masterPrefs";
@@ -41,6 +42,8 @@ interface ChatPanelProps {
   model: string | null;
   modelOptions: { id: string; name: string }[];
   onDraftChange: (text: string) => void;
+  /** Курсор (выделение) в поле заявки: сюда лоток вставит бросок. */
+  onCaret?: (start: number, end: number) => void;
   onSend: (text: string) => void;
   onStop: () => void;
   onModelChange: (model: string) => void;
@@ -128,6 +131,7 @@ export default function ChatPanel({
   model,
   modelOptions,
   onDraftChange,
+  onCaret,
   onSend,
   onStop,
   onModelChange,
@@ -146,6 +150,24 @@ export default function ChatPanel({
 }: ChatPanelProps) {
   const listRef = useRef<HTMLOListElement>(null);
   const [showJump, setShowJump] = useState(false);
+  // Потоковый ответ сильных моделей Claude (приложение): рассказ по мере написания.
+  const [streamed, setStreamed] = useState("");
+  useEffect(() => {
+    setStreamed("");
+    if (!thinking || typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+    let alive = true;
+    let stop: (() => void) | undefined;
+    void listen<string>("master-stream", (event) => setStreamed(event.payload))
+      .then((unlisten) => {
+        if (alive) stop = unlisten;
+        else unlisten();
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+      stop?.();
+    };
+  }, [thinking]);
   const lastId = messages.at(-1)?.id;
   const lastAuthor = messages.at(-1)?.author;
   const seenLast = useRef<number | undefined>(undefined);
@@ -362,6 +384,13 @@ export default function ChatPanel({
             )}
           </li>
         ))}
+        {thinking && streamed && (
+          <li>
+            <p className="max-w-[90%] whitespace-pre-wrap rounded-2xl border border-edge px-4 py-3 text-parchment">
+              {streamed}
+            </p>
+          </li>
+        )}
         {thinking && (
           <li className="flex items-center gap-2">
             <p className="rounded-2xl border border-edge px-4 py-2 text-sm text-muted">Мастер пишет…</p>
@@ -490,7 +519,11 @@ export default function ChatPanel({
         </button>
         <textarea
           value={draft}
-          onChange={(e) => onDraftChange(e.target.value)}
+          onChange={(e) => {
+            onDraftChange(e.target.value);
+            onCaret?.(e.target.selectionStart, e.target.selectionEnd);
+          }}
+          onSelect={(e) => onCaret?.(e.currentTarget.selectionStart, e.currentTarget.selectionEnd)}
           onKeyDown={(e) => {
             // Отправка — кнопкой, Ctrl+Enter, а при включённой настройке — простым Enter.
             if (e.key !== "Enter") return;

@@ -155,7 +155,9 @@ fn fighters(session: &Session, list: &Value) -> Result<Vec<NewFighter>, String> 
     };
     let mut out = Vec::new();
     for item in &items {
-        let name = text(item, "name").ok_or("у участника боя нет имени «name»")?;
+        let name = text(item, "name").ok_or(
+            "у участника боя нет имени «name»: {\"name\":\"Бандит 1\",\"role\":\"бандит\"}",
+        )?;
         let role = text(item, "role").unwrap_or("");
         let side = match text(item, "side") {
             Some(s) => Side::parse(s).ok_or_else(|| format!("неизвестная сторона «{s}»"))?,
@@ -238,7 +240,9 @@ pub(crate) fn run_combat(session: &mut Session, cmd: &Value) -> Result<String, S
         };
         let mut lines = Vec::new();
         for s in &sets {
-            let name = text(s, "name").ok_or("у set нет имени «name»")?;
+            let name = text(s, "name").ok_or(
+                "у set нет имени «name»: {\"cmd\":\"combat\",\"set\":{\"name\":\"Бандит 1\",\"status\":\"down\"}}",
+            )?;
             let status = text(s, "status").ok_or("у set нет состояния «status»")?;
             let status = FighterStatus::parse(status).ok_or_else(|| {
                 format!("неизвестное состояние «{status}»: active, down, dead, fled, surrendered")

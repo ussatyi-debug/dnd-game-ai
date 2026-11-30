@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { placeName } from "../data/kb/index.ts";
 import { formatGold, type PartyView, type RecruitInfo, type RecruitRequest, type XpStatus } from "../lib/engine";
 import { dayPart } from "../lib/dayParts.ts";
 
@@ -196,7 +197,7 @@ export default function PartyPanel({
                     {exp.ready && !exp.open && exp.can_level && " · повышение на длительном отдыхе"}
                   </div>
                 )}
-                {!m.in_scene && <div className="mt-1 text-[11px] text-gold/80">📍 {m.location_name}</div>}
+                {!m.in_scene && <div className="mt-1 text-[11px] text-gold/80">📍 {placeName(m.location_name)}</div>}
                 {m.task && <div className="mt-1 text-[11px] text-parchment/80">📜 {m.task}</div>}
               </button>
               {exp?.open && exp.can_level && (

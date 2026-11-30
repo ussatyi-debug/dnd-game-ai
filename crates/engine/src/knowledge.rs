@@ -540,6 +540,46 @@ impl Session {
             .unwrap_or_else(|| id.to_string())
     }
 
+    /// Одно ли это место: id карточки или название («loc.stone_ford» и «Каменный Брод,
+    /// мельница» — одно, если название карточки «Переправа «Каменный Брод»» оканчивается на
+    /// «Каменный Брод»); вложенное место (здание в городе по `parent`) — не то же самое.
+    pub fn same_place(&self, a: &str, b: &str) -> bool {
+        if a == b {
+            return true;
+        }
+        let key = |s: &str| -> String {
+            let title = self.card_title(s);
+            title
+                .to_lowercase()
+                .replace('ё', "е")
+                .chars()
+                .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+                .collect::<String>()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let head = |s: &str| -> String {
+            let title = self.card_title(s);
+            let first = title.split(',').next().unwrap_or("").to_string();
+            key(&first)
+        };
+        let (ka, kb) = (key(a), key(b));
+        if ka.is_empty() || kb.is_empty() {
+            return false;
+        }
+        if ka == kb {
+            return true;
+        }
+        let (ha, hb) = (head(a), head(b));
+        let ends = |whole: &str, part: &str| {
+            part.chars().count() >= 4 && (whole == part || whole.ends_with(&format!(" {part}")))
+        };
+        ends(&kb, &ha)
+            || ends(&ka, &hb)
+            || (ha == hb && ha.chars().count() >= 4 && ha != ka && hb != kb && ha.contains(' '))
+    }
+
     /// Родитель места (город для здания): id карточки-родителя, если он указан.
     pub fn card_parent(&self, id: &str) -> Option<String> {
         self.custom_cards

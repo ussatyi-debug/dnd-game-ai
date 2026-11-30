@@ -1063,6 +1063,8 @@ mod tests {
             what: "Внимательность".into(),
             dice: String::new(),
             mode: "advantage".into(),
+            count: 0,
+            level: 0,
         };
         s.set_expected_roll(Some(roll.clone()));
         let save = round_trip(&s);

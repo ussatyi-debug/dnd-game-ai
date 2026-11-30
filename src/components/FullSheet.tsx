@@ -16,6 +16,7 @@ import {
   type SpellbookView,
 } from "../lib/engine";
 import SheetEditor from "./SheetEditor";
+import { placeName } from "../data/kb/index.ts";
 import SheetSections, { Block, SheetFacts, StatusLine } from "./SheetSections";
 
 interface Loaded {
@@ -130,7 +131,7 @@ export function FullSheet({
               {data.sheet.race}
               {genderLabel(data.sheet.gender)}
               {data.sheet.level > 0 ? ` · Уровень ${data.sheet.level}` : ""} · Мастерство{" "}
-              {signed(data.sheet.proficiency_bonus)} · 📍 {data.sheet.location}
+              {signed(data.sheet.proficiency_bonus)} · 📍 {placeName(data.sheet.location)}
             </p>
           </header>
 
@@ -229,7 +230,7 @@ export function PartySection({ party, onOpen }: { party: PartyView | null; onOpe
             <div className="text-xs text-muted">{m.summary}</div>
             <p className="mt-1.5 text-sm">
               Хиты {m.hit_points.current}/{m.hit_points.max}
-              {m.hit_points.temporary > 0 ? ` +${m.hit_points.temporary}` : ""} · 📍 {m.location_name}
+              {m.hit_points.temporary > 0 ? ` +${m.hit_points.temporary}` : ""} · 📍 {placeName(m.location_name)}
             </p>
             <div className="mt-1 text-xs text-gold">Полный лист →</div>
           </button>

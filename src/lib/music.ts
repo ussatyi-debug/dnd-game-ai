@@ -309,11 +309,19 @@ class MusicPlayer {
 }
 
 /** Web Audio: общий выход с ограничителем пиков (после выравнивающего усиления). */
+/** Телефон: WebView Android потрескивает на графе Web Audio с ограничителем (тест 29.11.2026). */
+function isMobile(): boolean {
+  return typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+}
+
 function createGraph(): { ctx: AudioContext; out: AudioNode } | null {
+  // На телефоне музыка играет самим элементом: громкость треков уже выровнена в файлах.
+  if (isMobile()) return null;
   try {
     const Ctx = window.AudioContext;
     if (!Ctx) return null;
-    const ctx = new Ctx();
+    // «playback» — крупный буфер: без недогрузок и щелчков, задержка музыке не важна.
+    const ctx = new Ctx({ latencyHint: "playback" });
     const limiter = ctx.createDynamicsCompressor();
     limiter.threshold.value = -3;
     limiter.knee.value = 0;

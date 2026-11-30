@@ -10,7 +10,7 @@
 //!
 //! Число, за которым сразу идёт слово («10 монет», «3 шага»), — не бросок.
 
-use crate::rolls::{ability_word, hero_roll, skill_in, stem};
+use crate::rolls::{ability_word, skill_in, stem};
 use dnd_engine::{DiceExpr, ExpectedRoll, PlayerRoll, PlayerRollSource, Session, Term, TurnAsk};
 use serde_json::Value;
 
@@ -70,6 +70,10 @@ struct Token {
     end: usize,
     /// Перед словом знак препинания («17 — везунчик», «14, и слушаю»).
     gap: bool,
+    /// Число — куб записи лотка «8d6: 2 + 5 + …» с этими гранями.
+    sides: Option<u32>,
+    /// Число — сумма записи лотка («= 27»): не бросок.
+    sum: bool,
 }
 
 impl Token {
@@ -86,13 +90,21 @@ fn tokens(text: &str) -> Vec<Token> {
     let mut out = Vec::new();
     let mut start = None;
     let mut gap = false;
+    let token = |s: usize, e: usize, gap: bool| Token {
+        word: fold(&text[s..e]),
+        start: s,
+        end: e,
+        gap,
+        sides: None,
+        sum: false,
+    };
     for (i, c) in text.char_indices() {
         if c.is_alphanumeric() {
             start.get_or_insert(i);
             continue;
         }
         if let Some(s) = start.take() {
-            out.push(Token { word: fold(&text[s..i]), start: s, end: i, gap });
+            out.push(token(s, i, gap));
             gap = false;
         }
         if !c.is_whitespace() {
@@ -100,9 +112,51 @@ fn tokens(text: &str) -> Vec<Token> {
         }
     }
     if let Some(s) = start {
-        out.push(Token { word: fold(&text[s..]), start: s, end: text.len(), gap });
+        out.push(token(s, text.len(), gap));
     }
+    mark_tray(text, &mut out);
     out
+}
+
+/// Запись кубов «8d6», «d20», «2д6»: (число кубов, грани).
+fn dice_word(word: &str) -> Option<(u32, u32)> {
+    let at = word.find(['d', 'д', 'к'])?;
+    let (count, rest) = word.split_at(at);
+    let sides = rest.trim_start_matches(['d', 'д', 'к']);
+    let count = if count.is_empty() { 1 } else { count.parse().ok()? };
+    let sides: u32 = sides.parse().ok()?;
+    (count > 0 && sides > 1).then_some((count, sides))
+}
+
+/// Записи лотка «8d6: 2 + 5 + 3 = 10»: кубы помечаются гранями, сумма — «не бросок».
+fn mark_tray(text: &str, toks: &mut [Token]) {
+    let mut i = 0;
+    while i < toks.len() {
+        let Some((_, sides)) = dice_word(&toks[i].word) else {
+            i += 1;
+            continue;
+        };
+        let mut j = i + 1;
+        let mut prev_end = toks[i].end;
+        let mut first = true;
+        while j < toks.len() && toks[j].number().is_some() {
+            let sep = text[prev_end..toks[j].start].trim();
+            if sep.contains('=') {
+                toks[j].sum = true;
+                j += 1;
+                break;
+            }
+            let fits = if first { sep == ":" || sep.is_empty() } else { sep == "+" || sep == "," };
+            if !fits {
+                break;
+            }
+            toks[j].sides = Some(sides);
+            prev_end = toks[j].end;
+            first = false;
+            j += 1;
+        }
+        i = j.max(i + 1);
+    }
 }
 
 /// Слово самого броска: навык, спасбросок, характеристика, режим.
@@ -121,26 +175,47 @@ fn roll_word(word: &str) -> bool {
         "d20",
         "к20",
         "д20",
+        "попадан",
+        "общ",
+        "итог",
+        "всего",
     ];
     PREFIXES.iter().any(|p| word.starts_with(p))
         || ability_word(word).is_some()
         || skill_in(&[word.to_string()]).is_some()
+        || dice_word(word).is_some()
 }
 
-/// Индексы «голых» чисел: за числом нет слова-предмета («10 монет», «12 футов», «2 часа»).
+/// Индексы «голых» чисел: за числом нет слова-предмета («10 монет», «12 футов», «2 часа»);
+/// сумма записи лотка — не бросок.
 fn bare_numbers(toks: &[Token]) -> Vec<usize> {
     (0..toks.len())
-        .filter(|&i| toks[i].number().is_some())
-        .filter(|&i| match toks.get(i + 1) {
-            None => true,
-            Some(next) => {
-                next.gap
-                    || next.number().is_some()
-                    || CONNECTORS.contains(&next.word.as_str())
-                    || roll_word(&next.word)
-            }
+        .filter(|&i| toks[i].number().is_some() && !toks[i].sum)
+        .filter(|&i| {
+            toks[i].sides.is_some()
+                || match toks.get(i + 1) {
+                    None => true,
+                    Some(next) => {
+                        next.gap
+                            || next.number().is_some()
+                            || CONNECTORS.contains(&next.word.as_str())
+                            || roll_word(&next.word)
+                    }
+                }
         })
         .collect()
+}
+
+/// Число игрока: значение и грани куба, если оно из записи лотка.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Num {
+    value: i32,
+    sides: Option<u32>,
+}
+
+/// Числа для куба с этими гранями: из записей лотка — только с теми же гранями.
+fn fitting(numbers: &[Num], sides: u32) -> Vec<i32> {
+    numbers.iter().filter(|n| n.sides.is_none_or(|s| s == sides)).map(|n| n.value).collect()
 }
 
 /// Режим броска d20.
@@ -176,6 +251,16 @@ impl Mode {
     }
 }
 
+/// Игрок назвал итог, а не куб: «17 общее», «итог 19», «всего 21», «с модификатором».
+fn says_total(words: &[String]) -> bool {
+    words.iter().any(|w| {
+        w.starts_with("общ")
+            || w.starts_with("итог")
+            || w == "всего"
+            || w.starts_with("модификатор")
+    })
+}
+
 /// Куб d20 из чисел игрока: одно число — уже выбранный куб; два — больший при преимуществе,
 /// меньший при помехе; «17 — преимущество (8 и 17)» — первое число.
 fn pick_d20(numbers: &[i32], mode: Mode, lucky: bool) -> Option<(i32, String)> {
@@ -207,8 +292,8 @@ fn pick_d20(numbers: &[i32], mode: Mode, lucky: bool) -> Option<(i32, String)> {
     }
 }
 
-/// Кубы урона из чисел игрока: по числу на куб, вдвое больше (крит) или одна сумма.
-fn pick_damage(numbers: &[i32], dice: &str) -> Option<(Vec<i32>, String)> {
+/// Кубы выражения: всего кубов и наибольшая грань.
+fn dice_size(dice: &str) -> Option<(i32, i32)> {
     let expr = DiceExpr::parse(dice).ok()?;
     let (mut count, mut sides) = (0i32, 0i32);
     for term in expr.terms() {
@@ -217,7 +302,13 @@ fn pick_damage(numbers: &[i32], dice: &str) -> Option<(Vec<i32>, String)> {
             sides = sides.max(i32::try_from(*s).ok()?);
         }
     }
-    if count == 0 || numbers.is_empty() || numbers.iter().any(|n| *n < 1) {
+    (count > 0).then_some((count, sides))
+}
+
+/// Кубы урона из чисел игрока: по числу на куб, вдвое больше (крит) или одна сумма.
+fn pick_damage(numbers: &[i32], dice: &str) -> Option<(Vec<i32>, String)> {
+    let (count, sides) = dice_size(dice)?;
+    if numbers.is_empty() || numbers.iter().any(|n| *n < 1) {
         return None;
     }
     let each = numbers.iter().all(|n| *n <= sides);
@@ -234,49 +325,135 @@ fn pick_damage(numbers: &[i32], dice: &str) -> Option<(Vec<i32>, String)> {
     }
 }
 
-/// Бросок героя по `what` и числам игрока. Ошибка — почему итога нет.
+/// Урон нескольких попаданий: по кубам на каждое (группами подряд) или суммой на каждое.
+fn pick_hits(numbers: &[i32], dice: &str, hits: usize) -> Option<Vec<i32>> {
+    let (count, sides) = dice_size(dice)?;
+    let per = usize::try_from(count).ok()?;
+    if numbers.iter().any(|n| *n < 1) {
+        return None;
+    }
+    if numbers.len() == hits * per && numbers.iter().all(|n| *n <= sides) {
+        return Some(numbers.chunks(per).map(|c| c.iter().sum()).collect());
+    }
+    (numbers.len() == hits && numbers.iter().all(|n| (count..=count * sides).contains(n)))
+        .then(|| numbers.to_vec())
+}
+
+/// Что бросает игрок: из объявления мастера, команды `roll_total` или пары в заявке.
+#[derive(Debug, Clone, Default)]
+struct RollAsk {
+    what: String,
+    /// Кубы без модификатора («2d6»); пусто — d20 или кубы урона из листа.
+    dice: String,
+    /// Круг ячейки заклинания (0 — по листу).
+    level: u8,
+    /// Бросков за раз (лучи, атаки, попадания); 0 и 1 — один.
+    count: u32,
+}
+
+/// Бросок героя по числам игрока. Ошибка — почему итога нет.
 fn roll_of(
     session: &Session,
-    what: &str,
-    dice: &str,
-    mode: Mode,
-    lucky: bool,
-    numbers: &[i32],
+    ask: &RollAsk,
+    (mode, lucky): (Mode, bool),
+    numbers: &[Num],
+    total: bool,
     source: PlayerRollSource,
 ) -> Result<PlayerRoll, String> {
-    let sheet = hero_roll(session, what)?;
+    let sheet = crate::rolls::hero_roll_at(session, &ask.what, ask.level)?;
     let shown = |n: &[i32]| n.iter().map(i32::to_string).collect::<Vec<_>>().join(", ");
-    if sheet.d20 && dice.trim().is_empty() {
-        let (die, mode) = pick_d20(numbers, mode, lucky).ok_or_else(|| {
+    let count = usize::try_from(ask.count.max(1)).unwrap_or(1);
+    let base = PlayerRoll {
+        label: sheet.label.clone(),
+        modifier: sheet.modifier,
+        d20: sheet.d20 && ask.dice.trim().is_empty(),
+        source,
+        ..PlayerRoll::default()
+    };
+    // «17 общее» — игрок назвал итог: модификатор уже в нём.
+    if total && count == 1 {
+        if let [one] = numbers {
+            return Ok(PlayerRoll { dice: vec![one.value], given_total: true, ..base });
+        }
+    }
+    if base.d20 {
+        let numbers = fitting(numbers, 20);
+        if count > 1 {
+            if numbers.len() != count || numbers.iter().any(|n| !(1..=20).contains(n)) {
+                return Err(format!(
+                    "числа {} — не {count} бросков d20: нужно {count} чисел 1–20",
+                    shown(&numbers)
+                ));
+            }
+            return Ok(PlayerRoll { dice: numbers.clone(), each: numbers, ..base });
+        }
+        let (die, mode) = pick_d20(&numbers, mode, lucky).ok_or_else(|| {
             format!(
                 "числа {} — не бросок d20: одно число 1–20, или два при преимуществе или помехе \
 (укажи mode)",
-                shown(numbers)
+                shown(&numbers)
             )
         })?;
-        return Ok(PlayerRoll {
-            label: sheet.label,
-            dice: vec![die],
-            modifier: sheet.modifier,
-            d20: true,
-            mode,
-            source,
-        });
+        return Ok(PlayerRoll { dice: vec![die], mode, ..base });
     }
-    let kind = if dice.trim().is_empty() { sheet.dice.as_str() } else { dice };
+    let kind = if ask.dice.trim().is_empty() { sheet.dice.as_str() } else { ask.dice.as_str() };
     if kind.is_empty() {
-        return Err(format!("у «{}» нет кубов урона в листе — укажи dice", sheet.label));
+        return Err(format!("у «{}» нет кубов в листе — укажи dice", sheet.label));
     }
-    let (dice, mode) = pick_damage(numbers, kind)
-        .ok_or_else(|| format!("числа {} — не бросок {kind}", shown(numbers)))?;
-    // Урон — только кубы и бонус из листа; для проверки с другими кубами бонус тот же.
-    Ok(PlayerRoll { label: sheet.label, dice, modifier: sheet.modifier, d20: false, mode, source })
+    let sides = dice_size(kind).map_or(0, |(_, s)| s.unsigned_abs());
+    let numbers = fitting(numbers, sides);
+    if count > 1 {
+        let each = pick_hits(&numbers, kind, count).ok_or_else(|| {
+            format!("числа {} — не {count} бросков {kind}: по {kind} на каждый", shown(&numbers))
+        })?;
+        return Ok(PlayerRoll { dice: numbers, each, ..base });
+    }
+    let (dice, mode) = pick_damage(&numbers, kind)
+        .ok_or_else(|| format!("числа {} — не бросок {kind}", shown(&numbers)))?;
+    Ok(PlayerRoll { dice, mode, ..base })
 }
 
 /// Строка броска для мастера: «[БРОСОК ИГРОКА] Внимательность — итог 19 (модификатор +1 уже
 /// прибавлен; к итогу ничего не прибавляй)».
 pub fn roll_line(roll: &PlayerRoll) -> String {
     let mode = if roll.mode.is_empty() { String::new() } else { format!(", {}", roll.mode) };
+    if roll.given_total {
+        return format!(
+            "[БРОСОК ИГРОКА] {}{mode} — итог {} (игрок назвал итог с модификатором; к итогу \
+ничего не прибавляй)",
+            roll.label,
+            roll.total()
+        );
+    }
+    let list = |v: &[i32]| v.iter().map(i32::to_string).collect::<Vec<_>>().join(", ");
+    if !roll.each.is_empty() && roll.d20 {
+        let naturals: Vec<String> = roll
+            .each
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| **d == 20 || **d == 1)
+            .map(|(i, d)| format!("бросок {} — натуральная {d}", i + 1))
+            .collect();
+        let naturals =
+            if naturals.is_empty() { String::new() } else { format!("; {}", naturals.join(", ")) };
+        return format!(
+            "[БРОСОК ИГРОКА] {}{mode} — итоги по порядку: {}{naturals} (модификатор {:+} уже \
+прибавлен к каждому; ничего не прибавляй)",
+            roll.label,
+            list(&roll.totals()),
+            roll.modifier
+        );
+    }
+    if !roll.each.is_empty() {
+        return format!(
+            "[БРОСОК ИГРОКА] {}{mode} — итог {} (по броскам: {}; модификатор {:+} уже прибавлен к \
+каждому; к итогу ничего не прибавляй)",
+            roll.label,
+            roll.total(),
+            list(&roll.totals()),
+            roll.modifier
+        );
+    }
     let natural = match roll.natural() {
         Some(20) => ", натуральная 20",
         Some(1) => ", натуральная 1",
@@ -353,22 +530,35 @@ pub fn prepare(session: &Session, player_text: &str) -> (TurnAsk, String) {
         return (ask, player_text.to_string());
     }
     let words: Vec<String> = toks.iter().map(|t| t.word.clone()).collect();
-    let numbers: Vec<i32> = bare.iter().filter_map(|&i| toks[i].number()).collect();
-    let declared = session.expected_roll();
-    let roll = match declared {
+    let numbers: Vec<Num> = bare
+        .iter()
+        .filter_map(|&i| toks[i].number().map(|value| Num { value, sides: toks[i].sides }))
+        .collect();
+    let total = says_total(&words);
+    let roll = match session.expected_roll() {
         Some(e) => {
-            let (mode, lucky) = Mode::of(&words, Mode::parse(&e.mode).unwrap_or(Mode::Normal));
-            roll_of(session, &e.what, &e.dice, mode, lucky, &numbers, PlayerRollSource::Declared)
-                .ok()
+            let mode = Mode::of(&words, Mode::parse(&e.mode).unwrap_or(Mode::Normal));
+            let ask = RollAsk {
+                what: e.what.clone(),
+                dice: e.dice.clone(),
+                level: e.level,
+                count: e.count,
+            };
+            roll_of(session, &ask, mode, &numbers, total, PlayerRollSource::Declared).ok()
         }
         None => pair_what(&toks, &bare).and_then(|what| {
-            let (mode, lucky) = Mode::of(&words, Mode::Normal);
-            let d20: Vec<i32> = numbers.iter().copied().filter(|n| (1..=20).contains(n)).collect();
-            roll_of(session, &what, "", mode, lucky, &d20, PlayerRollSource::Pair).ok()
+            let mode = Mode::of(&words, Mode::Normal);
+            let d20: Vec<Num> = numbers
+                .iter()
+                .copied()
+                .filter(|n| (1..=20).contains(&n.value) && n.sides.is_none_or(|s| s == 20))
+                .collect();
+            let ask = RollAsk { what, ..RollAsk::default() };
+            roll_of(session, &ask, mode, &d20, total, PlayerRollSource::Pair).ok()
         }),
     };
     let Some(roll) = roll else {
-        let shown: Vec<String> = numbers.iter().map(i32::to_string).collect();
+        let shown: Vec<String> = numbers.iter().map(|n| n.value.to_string()).collect();
         let text =
             format!("[ЧИСЛА В ЗАЯВКЕ: {} — бросок не определён]\n{player_text}", shown.join(", "));
         return (ask, text);
@@ -376,7 +566,8 @@ pub fn prepare(session: &Session, player_text: &str) -> (TurnAsk, String) {
     // Числа кубов мастер не видит: в рассказе игрока они заменены, итог — строкой движка.
     let mut story = String::new();
     let mut at = 0;
-    for &i in &bare {
+    let hidden: Vec<usize> = (0..toks.len()).filter(|i| bare.contains(i) || toks[*i].sum).collect();
+    for &i in &hidden {
         story.push_str(&player_text[at..toks[i].start]);
         story.push_str("(бросок)");
         at = toks[i].end;
@@ -415,22 +606,63 @@ fn text_of<'a>(cmd: &'a Value, key: &str) -> &'a str {
     cmd.get(key).and_then(Value::as_str).map(str::trim).unwrap_or("")
 }
 
+fn count_of(cmd: &Value) -> Result<u32, String> {
+    match cmd.get("count") {
+        None | Some(Value::Null) => Ok(1),
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| (1..=20).contains(n))
+            .ok_or_else(|| format!("count «{v}» — число бросков от 1 до 20")),
+    }
+}
+
+fn level_of(cmd: &Value) -> Result<u8, String> {
+    match cmd.get("level") {
+        None | Some(Value::Null) => Ok(0),
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| u8::try_from(n).ok())
+            .filter(|n| (1..=9).contains(n))
+            .ok_or_else(|| format!("level «{v}» — круг ячейки от 1 до 9")),
+    }
+}
+
+/// Кубы без модификатора из поля «dice» объявления («2d6», «d4»).
+fn dice_kind(text: &str) -> Result<String, String> {
+    let mut dice = text.replace(' ', "");
+    if dice.is_empty() {
+        return Ok(dice);
+    }
+    if dice.starts_with(['d', 'к', 'д', 'D']) {
+        dice.insert(0, '1');
+    }
+    let expr = DiceExpr::parse(&dice).map_err(|e| format!("dice «{dice}»: {e}"))?;
+    if expr.terms().iter().any(|t| !matches!(t, Term::Dice { negative: false, .. })) {
+        return Err(format!(
+            "dice «{dice}» — только кубы без модификатора («2d6», «d4»): модификатор движок прибавит из листа"
+        ));
+    }
+    Ok(dice)
+}
+
 /// `{"cmd":"roll_total","what":"Внимательность","dice":[18]}` — итог по числам игрока, когда
 /// бросок не был объявлен. Ответ — в круге запросов, как `query`; бросок идёт в проверку хода.
+/// "count" — бросков за раз (лучи, атаки), "level" — круг ячейки, "kind" — кубы ("2d6").
 pub fn roll_total(session: &mut Session, cmd: &Value) -> Result<String, String> {
-    let numbers = numbers_field(cmd)?;
+    let numbers: Vec<Num> =
+        numbers_field(cmd)?.into_iter().map(|value| Num { value, sides: None }).collect();
     let mode = Mode::parse(text_of(cmd, "mode")).ok_or_else(|| {
         format!("неизвестный mode «{}»: advantage или disadvantage", text_of(cmd, "mode"))
     })?;
-    let roll = roll_of(
-        session,
-        text_of(cmd, "what"),
-        text_of(cmd, "kind"),
-        mode,
-        false,
-        &numbers,
-        PlayerRollSource::Total,
-    )?;
+    let ask = RollAsk {
+        what: text_of(cmd, "what").to_string(),
+        dice: dice_kind(text_of(cmd, "kind"))?,
+        level: level_of(cmd)?,
+        count: count_of(cmd)?,
+    };
+    let total = cmd.get("total").and_then(Value::as_bool) == Some(true);
+    let roll = roll_of(session, &ask, (mode, false), &numbers, total, PlayerRollSource::Total)?;
     let line = roll_line(&roll);
     session.log(format!("Бросок игрока по запросу мастера: {line}"));
     let mut ask = session.turn_ask().clone();
@@ -441,27 +673,19 @@ pub fn roll_total(session: &mut Session, cmd: &Value) -> Result<String, String> 
 
 /// `{"cmd":"expect_roll","what":"Внимательность"}` — мастер объявляет бросок игрока для его
 /// следующей заявки: "dice" — кубы без модификатора ("2d6", "d4"), "mode" — "advantage" или
-/// "disadvantage", "cancel":true — снять. Новое объявление заменяет старое.
+/// "disadvantage", "count" — бросков за раз (лучи, атаки, попадания), "level" — круг ячейки
+/// заклинания, "cancel":true — снять. Новое объявление заменяет старое.
 pub fn expect_roll(session: &mut Session, cmd: &Value) -> Result<String, String> {
     if cmd.get("cancel").and_then(Value::as_bool) == Some(true) {
         session.set_expected_roll(None);
         session.log("Объявленный бросок игрока снят");
         return Ok("Объявленный бросок игрока снят".into());
     }
-    let sheet = hero_roll(session, text_of(cmd, "what"))?;
-    let mut dice = text_of(cmd, "dice").replace(' ', "");
-    if !dice.is_empty() {
-        if dice.starts_with(['d', 'к', 'д', 'D']) {
-            dice.insert(0, '1');
-        }
-        let expr = DiceExpr::parse(&dice).map_err(|e| format!("dice «{dice}»: {e}"))?;
-        if expr.terms().iter().any(|t| !matches!(t, Term::Dice { negative: false, .. })) {
-            return Err(format!(
-                "dice «{dice}» — только кубы без модификатора («2d6», «d4»): модификатор движок \
-прибавит из листа"
-            ));
-        }
-    } else if !sheet.d20 {
+    let level = level_of(cmd)?;
+    let count = count_of(cmd)?;
+    let sheet = crate::rolls::hero_roll_at(session, text_of(cmd, "what"), level)?;
+    let mut dice = dice_kind(text_of(cmd, "dice"))?;
+    if dice.is_empty() && !sheet.d20 {
         dice = sheet.dice.clone();
     }
     let mode = text_of(cmd, "mode");
@@ -471,14 +695,21 @@ pub fn expect_roll(session: &mut Session, cmd: &Value) -> Result<String, String>
         Some(Mode::Normal) => "",
         None => return Err(format!("неизвестный mode «{mode}»: advantage или disadvantage")),
     };
-    let roll = ExpectedRoll { what: sheet.label.clone(), dice: dice.clone(), mode: mode.into() };
+    let roll = ExpectedRoll {
+        what: sheet.label.clone(),
+        dice: dice.clone(),
+        mode: mode.into(),
+        count: if count > 1 { count } else { 0 },
+        level,
+    };
     let kind = if dice.is_empty() { "d20".to_string() } else { dice };
+    let times = if count > 1 { format!(" ×{count}") } else { String::new() };
     let mode = match mode {
         "advantage" => ", преимущество",
         "disadvantage" => ", помеха",
         _ => "",
     };
-    let line = format!("Объявлен бросок игрока: {} ({kind}{mode})", sheet.label);
+    let line = format!("Объявлен бросок игрока: {} ({kind}{times}{mode})", sheet.label);
     session.set_expected_roll(Some(roll));
     session.log(line.clone());
     Ok(line)
@@ -503,7 +734,7 @@ fn story(text: &str) -> String {
 
 /// Модификатор прибавлен второй раз: «итог 21» при итоге 20 и модификаторе +1, или «20 + 1».
 fn double_modifier(roll: &PlayerRoll, text: &str) -> bool {
-    if roll.modifier == 0 {
+    if roll.modifier == 0 || roll.given_total || !roll.each.is_empty() {
         return false;
     }
     let total = roll.total();
@@ -691,7 +922,9 @@ mod tests {
         let (what, sheet) = attacks
             .iter()
             .map(|a| format!("урон: {}", a.name))
-            .find_map(|w| hero_roll(&s, &w).ok().filter(|r| !r.dice.is_empty()).map(|r| (w, r)))
+            .find_map(|w| {
+                crate::rolls::hero_roll(&s, &w).ok().filter(|r| !r.dice.is_empty()).map(|r| (w, r))
+            })
             .expect("у героя есть атака с кубами урона");
         declare(&mut s, json!({"cmd":"expect_roll","what": what,"dice":"2d6"}));
         assert_eq!(s.expected_roll().unwrap().dice, "2d6");
@@ -703,6 +936,58 @@ mod tests {
         // Без «dice» — кубы урона из листа.
         declare(&mut s, json!({"cmd":"expect_roll","what": what}));
         assert_eq!(s.expected_roll().unwrap().dice, sheet.dice);
+    }
+
+    #[test]
+    fn tray_format_totals_and_pairs() {
+        let mut s = session();
+        let p = perception(&s);
+        declare(&mut s, json!({"cmd":"expect_roll","what":"Внимательность"}));
+        // Сумма записи лотка — не бросок.
+        let roll = read(&s, "1d20: 14 = 14").roll.unwrap();
+        assert_eq!((roll.dice.clone(), roll.total()), (vec![14], 14 + p));
+        // «17 общее» — игрок назвал итог: модификатор не прибавляется.
+        let (ask, text) = prepare(&s, "Я уже кидал ранее это 17 общее");
+        let roll = ask.roll.unwrap();
+        assert!(roll.given_total);
+        assert_eq!(roll.total(), 17);
+        assert!(text.contains("итог 17 (игрок назвал итог"), "{text}");
+        // Урон из лотка и пара «15 скрытность» в одной заявке: кубы d6 не путаются с d20.
+        s.set_expected_roll(None);
+        let roll = read(&s, "10d6: 5 + 6 + 1 + 3 + 3 + 1 + 2 + 3 + 3 + 4 = 31\n15 скрытность.")
+            .roll
+            .unwrap();
+        assert_eq!((roll.label.as_str(), roll.dice.clone()), ("Скрытность", vec![15]));
+    }
+
+    #[test]
+    fn spells_and_several_rolls() {
+        let mut s = session();
+        let (hero, _) = crate::rolls::hero(&s).unwrap();
+        // Заклинания — из листа магии: круг договора 5, Огненный шар 8d6 + 2d6 за круги.
+        let fire = crate::rolls::hero_roll(&s, "урон: Огненный шар").unwrap();
+        assert_eq!(fire.dice, "10d6");
+        assert!(fire.label.contains("(5 круг)"), "{}", fire.label);
+        assert_eq!(crate::rolls::hero_roll(&s, "Синаптический разряд: урон").unwrap().dice, "8d6");
+        assert_eq!(crate::rolls::hero_roll(&s, "урон: synaptic-static").unwrap().dice, "8d6");
+        let attack = crate::rolls::hero_roll(&s, "атака: Палящий луч").unwrap();
+        let book = s.character(&hero).unwrap().spellbook().unwrap();
+        let bonus = book.casters.iter().map(|c| c.attack_bonus).max().unwrap();
+        assert_eq!((attack.modifier, attack.d20), (bonus, true));
+        // Шесть лучей: шесть итогов по порядку.
+        declare(&mut s, json!({"cmd":"expect_roll","what":"атака: Палящий луч","count":6}));
+        assert_eq!(s.expected_roll().unwrap().count, 6);
+        let (ask, text) =
+            prepare(&s, "Я использую палящий луч 6d20: 1 + 15 + 17 + 18 + 6 + 1 попадание.");
+        let roll = ask.roll.unwrap();
+        assert_eq!(roll.totals(), [1, 15, 17, 18, 6, 1].map(|d| d + bonus).to_vec());
+        assert!(text.contains("итоги по порядку") && text.contains("натуральная 1"), "{text}");
+        // Урон трёх попавших лучей: по 2d6 на каждый, записи лотка подряд.
+        declare(&mut s, json!({"cmd":"expect_roll","what":"урон: Палящий луч","count":3}));
+        let roll = read(&s, "2d6: 6 + 5 = 11 2d6: 3 + 5 = 8 2d6: 3 + 5 = 8").roll.unwrap();
+        assert_eq!((roll.each.clone(), roll.total()), (vec![11, 8, 8], 27));
+        let roll = read(&s, "6d6: 6 + 4 + 6 + 4 + 3 + 3 = 26").roll.unwrap();
+        assert_eq!(roll.each, vec![10, 10, 6]);
     }
 
     #[test]

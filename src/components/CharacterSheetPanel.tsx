@@ -11,6 +11,7 @@ import {
   type RestKind,
   type SpellbookView,
 } from "../lib/engine";
+import { placeName } from "../data/kb/index.ts";
 import SheetSections, { StatusLine } from "./SheetSections";
 import SpellbookPanel from "./SpellbookPanel";
 
@@ -102,7 +103,7 @@ export default function CharacterSheetPanel({
           {sheet.level > 0 ? ` · Уровень ${sheet.level}` : ""} · Мастерство{" "}
           {signed(sheet.proficiency_bonus)}
         </p>
-        <p className="mt-1 text-xs text-gold/80">📍 {sheet.location}</p>
+        <p className="mt-1 text-xs text-gold/80">📍 {placeName(sheet.location)}</p>
       </header>
 
       <div className="flex shrink-0 gap-1 overflow-x-auto border-b border-edge p-2" role="tablist">

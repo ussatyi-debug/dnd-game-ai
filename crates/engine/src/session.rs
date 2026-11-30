@@ -245,16 +245,36 @@ pub struct PlayerRoll {
     /// «с преимуществом (18 и 7)», «с помехой» — пусто без режима.
     pub mode: String,
     pub source: PlayerRollSource,
+    /// Несколько бросков за раз (лучи, мультиатака, урон по попаданиям): кубы каждого броска
+    /// суммой, без модификатора. Пусто — один бросок.
+    pub each: Vec<i32>,
+    /// Игрок назвал итог («17 общее»): число в `dice` — итог, модификатор не прибавляется.
+    pub given_total: bool,
 }
 
 impl PlayerRoll {
     pub fn total(&self) -> i32 {
+        if self.given_total {
+            return self.dice.iter().sum();
+        }
+        if !self.each.is_empty() {
+            return self.each.iter().map(|x| x + self.modifier).sum();
+        }
         self.dice.iter().sum::<i32>() + self.modifier
     }
 
-    /// Натуральный результат d20.
+    /// Итоги по отдельности: несколько бросков — по каждому, один бросок — его итог.
+    pub fn totals(&self) -> Vec<i32> {
+        if self.each.is_empty() || self.given_total {
+            vec![self.total()]
+        } else {
+            self.each.iter().map(|x| x + self.modifier).collect()
+        }
+    }
+
+    /// Натуральный результат d20 (одного броска).
     pub fn natural(&self) -> Option<i32> {
-        if self.d20 {
+        if self.d20 && self.each.is_empty() && !self.given_total {
             self.dice.first().copied()
         } else {
             None
@@ -275,6 +295,12 @@ pub struct ExpectedRoll {
     /// "advantage", "disadvantage" или пусто.
     #[cfg_attr(feature = "serde", serde(default))]
     pub mode: String,
+    /// Сколько бросков за раз (лучи, мультиатака, попадания); 0 и 1 — один.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub count: u32,
+    /// Круг ячейки для заклинания (0 — по листу: договор — круг договора, иначе — круг заклинания).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub level: u8,
 }
 
 /// Состояние сессии.
@@ -882,7 +908,7 @@ impl Session {
                 armor_class: c.armor_class,
                 location: c.location.clone(),
                 location_name: self.card_title(&c.location),
-                in_scene: c.location == self.scene.location,
+                in_scene: self.same_place(&c.location, &self.scene.location),
                 key_resources: c.resources().iter().take(3).cloned().collect(),
                 task: self.task_of(&c.id).map(|t| t.text.clone()),
             })

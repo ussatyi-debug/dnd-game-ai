@@ -19,7 +19,8 @@ use dnd_engine::{
     RestKind, RestResult, SaveData, SaveState, Scene, Session, SheetDetails, SheetEdit,
     SheetProposal, SlotRef, SlotRestoreOutcome, SpellEntry, SpellbookView, TreasuryView, UndoInfo,
 };
-use tauri::{Manager, State};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tauri::{Emitter, Manager, State};
 
 type SessionState = Mutex<Session>;
 
@@ -875,6 +876,18 @@ fn ai_select_model(
     Ok(settings.view())
 }
 
+/// Глубина размышлений Claude: "low", "medium", "high", "default"; пустая — по умолчанию.
+#[tauri::command]
+fn ai_set_claude_effort(effort: String, ai: State<'_, AiState>) -> Result<AiSettingsView, String> {
+    let mut settings = lock(&ai.settings)?;
+    if !["", "low", "medium", "high", "default"].contains(&effort.trim()) {
+        return Err(format!("неизвестная глубина размышлений «{effort}»"));
+    }
+    settings.set_claude_effort(&effort);
+    ai.store.save(&settings)?;
+    Ok(settings.view())
+}
+
 /// Модель второго шага (данные движка) для провайдера; пустая строка — та же, что у мастера.
 #[tauri::command]
 fn ai_select_update_model(
@@ -886,6 +899,33 @@ fn ai_select_update_model(
     settings.set_update_model(provider, &model);
     ai.store.save(&settings)?;
     Ok(settings.view())
+}
+
+/// Текст потокового ответа для игрока: рассказ прошлых кругов и новый текст без блоков
+/// команд («```engine»), выражений пула («[[…]]» → 🎲) и недописанной разметки.
+fn stream_view(before: &str, text: &str) -> String {
+    let text = text.split("```").next().unwrap_or("");
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("[[") {
+        out.push_str(&rest[..start]);
+        match rest[start..].find("]]") {
+            Some(end) => {
+                out.push('🎲');
+                rest = &rest[start + end + 2..];
+            }
+            None => {
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    let out = out.trim_end_matches(['[', '`']).trim();
+    if before.trim().is_empty() {
+        out.to_string()
+    } else {
+        format!("{}\n\n{out}", before.trim())
+    }
 }
 
 /// Сложить учёт токенов запроса к модели в итог хода.
@@ -922,6 +962,7 @@ async fn ai_chat(
     two_step: Option<bool>,
     short_sheet: Option<bool>,
     narration: Option<String>,
+    app: tauri::AppHandle,
     ai: State<'_, AiState>,
     session: State<'_, SessionState>,
 ) -> Result<MasterReply, String> {
@@ -961,7 +1002,23 @@ async fn ai_chat(
     let mut prompt_chars = 0;
     let mut round = 0;
     let mut reply = loop {
-        let reply = ai::chat(&ai.client, &settings, &system, &history, false, cache_upto).await?;
+        // Потоковый ответ сильных моделей Claude: рассказ виден по мере написания
+        // (решение владельца 30.11.2026). Служебная разметка игроку не показывается.
+        let shown_before = prose.join("\n\n");
+        let last_len = AtomicUsize::new(0);
+        let sink = |text: &str| {
+            let view = stream_view(&shown_before, text);
+            let before = last_len.load(Ordering::Relaxed);
+            if view.len() >= before + 40
+                || (view.len() > before && view.ends_with(['.', '!', '?', '\n']))
+            {
+                last_len.store(view.len(), Ordering::Relaxed);
+                let _ = app.emit("master-stream", view);
+            }
+        };
+        let reply =
+            ai::chat_with(&ai.client, &settings, &system, &history, false, cache_upto, Some(&sink))
+                .await?;
         match usage.as_mut() {
             Some(total) => add_usage(total, &reply),
             None => usage = Some(reply.clone()),
@@ -1044,7 +1101,8 @@ async fn ai_chat(
             return Ok(reply);
         }
         lock(&session)?.note_met_in_narration(&text);
-        reply.fabricated = dnd_master::fabricated_rolls(&text, &engine_faces, &player_text);
+        reply.fabricated =
+            dnd_master::fabricated_rolls_for(&*lock(&session)?, &text, &engine_faces, &player_text);
         reply.text = text;
         reply.written_commands = format!("{carried}{written}").trim().to_string();
         reply.no_changes = no_changes && carried.trim().is_empty();
@@ -1091,7 +1149,12 @@ async fn ai_chat(
             }));
         }
     }
-    reply.fabricated = dnd_master::fabricated_rolls(&turn.text, &engine_faces, &player_text);
+    reply.fabricated = dnd_master::fabricated_rolls_for(
+        &*lock(&session)?,
+        &turn.text,
+        &engine_faces,
+        &player_text,
+    );
     reply.text = turn.text;
     reply.actions = turn.actions;
     Ok(reply)
@@ -1217,7 +1280,7 @@ pub fn run() {
             let store = SettingsStore::new(path);
             let settings = store.load();
             let client = reqwest::Client::builder()
-                .timeout(Duration::from_secs(120))
+                .timeout(Duration::from_secs(ai::REQUEST_TIMEOUT_SECS))
                 .build()
                 .map_err(|e| format!("Не удалось создать HTTP-клиент: {e}"))?;
             app.manage(AiState { client, settings: Mutex::new(settings), store });
@@ -1287,6 +1350,7 @@ pub fn run() {
             ai_set_key,
             ai_select_model,
             ai_select_update_model,
+            ai_set_claude_effort,
             ai_list_models,
             ai_chat,
             ai_update,

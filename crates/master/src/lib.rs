@@ -23,8 +23,8 @@ pub use directives::{
     strip_directives, MasterAction, MasterTurn,
 };
 pub use rolls::{
-    fabricated_rolls, has_roll_requests, resolve_pool, rolled_faces, run_rolls, MasterRoll,
-    PoolTurn, RollRound, MAX_ROLL_ROUNDS,
+    fabricated_rolls, fabricated_rolls_for, has_roll_requests, resolve_pool, rolled_faces,
+    run_rolls, MasterRoll, PoolTurn, RollRound, MAX_ROLL_ROUNDS,
 };
 pub use scene::{
     answer_query, master_request, master_request_narrated, turn_hint, update_commands,

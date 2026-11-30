@@ -12,6 +12,11 @@ export const KB_ENTRIES: KbEntry[] = [...PLAYER_ENTRIES, ...MASTER_ENTRIES, ...W
 
 export const KB_BY_ID: ReadonlyMap<string, KbEntry> = new Map(KB_ENTRIES.map((e) => [e.id, e]));
 
+/** Название места по id карточки («loc.stone_ford» → «Переправа «Каменный Брод»»); не id — как есть. */
+export function placeName(place: string): string {
+  return KB_BY_ID.get(place.trim())?.title ?? place;
+}
+
 /**
  * Какая часть базы видна в текущей кампании: «Дом Стрэндж» — вся база, своя кампания —
  * только слой «Мир» (записи игрока и мастера относятся к героям «Дома Стрэндж»).

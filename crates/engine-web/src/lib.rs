@@ -505,7 +505,8 @@ fn dispatch(session: &mut Session, request: Request) -> Result<Value, String> {
         Request::UndoMasterTurn => to_value(session.undo_master_turn().map_err(|e| e.to_string())?),
         Request::MasterApply { text, rolled, player } => {
             let mut turn = dnd_master::apply_directives(session, &text);
-            turn.fabricated = dnd_master::fabricated_rolls(&turn.text, &rolled, &player);
+            turn.fabricated =
+                dnd_master::fabricated_rolls_for(session, &turn.text, &rolled, &player);
             to_value(turn)
         }
         Request::MasterRolls { text } => to_value(dnd_master::run_rolls(session, &text)),

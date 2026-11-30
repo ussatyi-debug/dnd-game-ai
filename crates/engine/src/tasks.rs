@@ -87,7 +87,7 @@ impl Session {
             .iter()
             .find(|c| c.id == id)
             .zip(hero_here)
-            .is_some_and(|(c, here)| c.location == here);
+            .is_some_and(|(c, here)| self.same_place(&c.location, &here));
         if back {
             self.clear_task(id, "вернулся к герою");
         }

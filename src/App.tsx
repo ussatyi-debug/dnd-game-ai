@@ -95,7 +95,7 @@ import {
   sampleErrorText,
   type ClaudeTier,
 } from "./lib/claude";
-import { kbExtraFor, kbIndex, setKbScope, worldLocations } from "./data/kb/index.ts";
+import { kbExtraFor, kbIndex, placeName, setKbScope, worldLocations } from "./data/kb/index.ts";
 import {
   AUTOSAVE_EVERY,
   listAutosaves,
@@ -294,6 +294,8 @@ export default function App() {
     aiAvailable ? [{ id: 0, author: "system", text: WELCOME_APP, time: now() }] : [],
   );
   const [draft, setDraft] = useState("");
+  /** Курсор в поле заявки: сюда лоток вставляет бросок. */
+  const caret = useRef<{ start: number; end: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [thinking, setThinking] = useState(false);
   /** Второй шаг двухшагового хода идёт: «Отправить» закрыта; `stalled` — ждём дольше минуты. */
@@ -574,7 +576,20 @@ export default function App() {
   }, [opening]);
 
   function sendToChat(text: string) {
-    setDraft((prev) => (prev.trim() ? `${prev.trimEnd()} ${text}` : text));
+    // Бросок встаёт туда, где стоял курсор в заявке (выделенное заменяется), иначе — в конец.
+    setDraft((prev) => {
+      const at = caret.current;
+      if (!at || !prev.trim() || at.end > prev.length || at.start > at.end) {
+        return prev.trim() ? `${prev.trimEnd()} ${text}` : text;
+      }
+      const before = prev.slice(0, at.start);
+      const after = prev.slice(at.end);
+      const left = before && !/\s$/.test(before) ? " " : "";
+      const right = after && !/^\s/.test(after) ? " " : "";
+      const end = before.length + left.length + text.length;
+      caret.current = { start: end, end };
+      return `${before}${left}${text}${right}${after}`;
+    });
     setDiceOpen(false);
     setTab("dialog");
   }
@@ -626,6 +641,7 @@ export default function App() {
   function send(text: string) {
     const playerMessage = addMessage("player", text);
     setDraft("");
+    caret.current = null;
     setFailed(null);
     request(playerMessage);
   }
@@ -1063,7 +1079,7 @@ export default function App() {
     setPlayed(true);
     const extra =
       report.supplemented.length > 0 ? ` Дополнено из приложения: ${report.supplemented.join("; ")}.` : "";
-    addMessage("system", `Загружено сохранение: День ${report.day}, ${report.location}.${extra}`);
+    addMessage("system", `Загружено сохранение: День ${report.day}, ${placeName(report.location)}.${extra}`);
     setFailed(null);
     refresh().catch((e: unknown) => addMessage("system", errorText(e)));
     adoptCampaign(save.engine as Record<string, unknown>);
@@ -1444,6 +1460,9 @@ export default function App() {
             model={masterMode === "claude" ? tier : (ai?.model ?? null)}
             modelOptions={masterMode === "claude" ? CLAUDE_TIERS : models}
             onDraftChange={setDraft}
+            onCaret={(start, end) => {
+              caret.current = { start, end };
+            }}
             onSend={send}
             onStop={stop}
             onModelChange={changeModel}
