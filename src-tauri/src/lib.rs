@@ -956,6 +956,7 @@ async fn ai_list_models(
 /// движку обслуживаются по ходу; рассказ до них не теряется. При `two_step` команды движка
 /// не выполняются: рассказ уходит игроку сразу, данные обновляет [`ai_update`].
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn ai_chat(
     history: Vec<ChatMessage>,
     kb_extra: Option<String>,
