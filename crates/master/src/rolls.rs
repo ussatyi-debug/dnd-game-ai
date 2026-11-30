@@ -862,7 +862,9 @@ fn push_value(out: &mut String, rest: &str, label: Option<&str>, value: i64) {
     let line_start = out.rfind('\n').map_or(0, |i| i + 1);
     let before = out[line_start..].trim_matches(|c: char| c.is_whitespace() || "-*•>".contains(c));
     let after = rest.split('\n').next().unwrap_or("").trim();
-    match label.filter(|_| before.is_empty() && (after.is_empty() || after == ".")) {
+    // Весь ответ — одно выражение (ответ на запрос, тесты): число как есть.
+    let only = out.trim().is_empty() && rest.trim().is_empty();
+    match label.filter(|_| !only && before.is_empty() && (after.is_empty() || after == ".")) {
         Some(l) => out.push_str(&format!("{l} — {value}")),
         None => out.push_str(&value.to_string()),
     }
@@ -1506,6 +1508,19 @@ mod tests {
         assert!(found.contains(&"инициатива 17".to_string()), "{found:?}");
         assert!(found.contains(&"спасбросок 16".to_string()), "{found:?}");
         assert!(!found.iter().any(|f| f.contains("13")), "{found:?}");
+    }
+
+    #[test]
+    fn labeled_rolls_in_a_column_keep_their_labels() {
+        let mut s = session();
+        s.deal_dice_pool(8);
+        let turn = resolve_pool(
+            &mut s,
+            "Бандиты хватаются за оружие.\n[[1d20+2 | инициатива: Бандит 1]]\n[[1d20+2 | инициатива: Бандит 2]]\nВаш ход.",
+            true,
+        );
+        assert!(turn.text.contains("\nинициатива: Бандит 1 — "), "{}", turn.text);
+        assert!(turn.text.contains("\nинициатива: Бандит 2 — "), "{}", turn.text);
     }
 
     #[test]
