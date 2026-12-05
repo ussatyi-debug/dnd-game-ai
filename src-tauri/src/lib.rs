@@ -882,7 +882,8 @@ fn combat_strip(
 /// Итог броска игрока этого хода — для лога лотка.
 #[tauri::command]
 fn player_roll(state: State<'_, SessionState>) -> Result<Option<String>, String> {
-    Ok(dnd_master::player_roll_line(&lock(&state)?))
+    let session = lock(&state)?;
+    Ok(dnd_master::player_roll_line(&session))
 }
 
 /// Бросок, объявленный мастером (`expect_roll`): лоток ставит его в очередь.
