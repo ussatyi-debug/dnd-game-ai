@@ -6,10 +6,11 @@ import { BASICS, CONDITIONS, EXHAUSTION } from "../data/reference";
 import { WORLD_ENTRIES } from "../data/kb/world";
 import { CLASS_LABELS, levelLabel, SPELLS, SRD_ATTRIBUTION, type SpellData } from "../data/spells/index.ts";
 import Modal from "./Modal";
+import FeaturesTab from "./FeaturesReference";
 import SrdTab from "./SrdReference";
 import { SpellText } from "./SpellCard";
 
-type RefTab = "spells" | "monsters" | "items" | "feats" | "subclasses" | "conditions" | "basics" | "rules";
+type RefTab = "spells" | "monsters" | "items" | "feats" | "subclasses" | "features" | "conditions" | "basics" | "rules";
 
 const TABS: { id: RefTab; label: string }[] = [
   { id: "spells", label: "Заклинания" },
@@ -17,6 +18,7 @@ const TABS: { id: RefTab; label: string }[] = [
   { id: "items", label: "Предметы" },
   { id: "feats", label: "Таланты" },
   { id: "subclasses", label: "Подклассы" },
+  { id: "features", label: "Умения классов" },
   { id: "conditions", label: "Состояния" },
   { id: "basics", label: "Основы" },
   { id: "rules", label: "Правила кампании" },
@@ -238,7 +240,7 @@ export default function ReferenceWindow({ onClose }: { onClose: () => void }) {
   const [tab, setTab] = useState<RefTab>("spells");
   return (
     <Modal title="Справочник" onClose={onClose} size="lg">
-      <div className="grid grid-cols-2 gap-1 border-b border-edge p-2 sm:grid-cols-4" role="tablist">
+      <div className="grid grid-cols-3 gap-1 border-b border-edge p-2 sm:grid-cols-5" role="tablist">
         {TABS.map((t) => (
           <button
             key={t.id}
@@ -255,6 +257,7 @@ export default function ReferenceWindow({ onClose }: { onClose: () => void }) {
       <div className="min-h-0 flex-1 overflow-y-auto">
         {tab === "spells" && <SpellsTab />}
         {(tab === "monsters" || tab === "items" || tab === "feats" || tab === "subclasses") && <SrdTab kind={tab} />}
+        {tab === "features" && <FeaturesTab />}
         {tab === "conditions" && <ConditionsTab />}
         {tab === "basics" && <BasicsTab />}
         {tab === "rules" && <RulesTab />}

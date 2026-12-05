@@ -322,10 +322,17 @@ export default function SrdTab({ kind }: { kind: SrdKind }) {
     };
   }, [kind]);
 
+  // Поиск по названию; от трёх букв — и по тексту (умения, действия, описание). Совпавшие по
+  // названию — выше.
+  const texts = useMemo(() => new Map((entries ?? []).map((e) => [e.id, JSON.stringify(e.data).toLowerCase()])), [entries]);
   const list = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return (entries ?? []).filter((e) => !q || e.name.toLowerCase().includes(q) || e.sub.toLowerCase().includes(q));
-  }, [entries, query]);
+    if (!q) return entries ?? [];
+    const byName = (e: Entry) => e.name.toLowerCase().includes(q) || e.sub.toLowerCase().includes(q);
+    const named = (entries ?? []).filter(byName);
+    const inText = q.length >= 3 ? (entries ?? []).filter((e) => !byName(e) && texts.get(e.id)?.includes(q)) : [];
+    return [...named, ...inText];
+  }, [entries, query, texts]);
 
   if (open) return <Detail kind={kind} entry={open} onBack={() => setOpen(null)} />;
   if (error) return <p className="p-4 text-sm text-red-300">Не удалось загрузить справочник: {error}</p>;
@@ -335,7 +342,7 @@ export default function SrdTab({ kind }: { kind: SrdKind }) {
       <input
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        placeholder="Поиск по названию"
+        placeholder="Поиск: название, от 3 букв — и текст"
         aria-label="Поиск"
         className={`${input} w-full`}
       />
