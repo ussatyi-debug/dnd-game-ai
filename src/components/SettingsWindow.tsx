@@ -209,9 +209,6 @@ function TtsSettingsPanel({ tts, onChange }: { tts: TtsSettings; onChange: (s: T
           />
           <span className="w-10 text-right font-mono text-xs">{tts.rate.toFixed(2)}</span>
         </label>
-        {tts.engine === "gemini" && (
-          <p className="text-xs text-muted">Голоса Gemini скорость не меняют — читают в своём темпе.</p>
-        )}
         <label className="flex items-center gap-3">
           <span className="w-24">Громкость</span>
           <input
@@ -225,6 +222,34 @@ function TtsSettingsPanel({ tts, onChange }: { tts: TtsSettings; onChange: (s: T
           />
           <span className="w-10 text-right font-mono text-xs">{Math.round(tts.volume * 100)}%</span>
         </label>
+        {tts.engine === "gemini" && (
+          <p className="text-xs text-muted">Голоса Gemini скорость не меняют — читают в своём темпе.</p>
+        )}
+      </section>
+
+      <section className="space-y-2">
+        <h3 className="font-serif text-gold">Плавающая кнопка ▶</h3>
+        <p className="text-xs text-muted">
+          Кнопка внизу диалога, пока «▶ Озвучить» ответа не видна; пока мастер пишет — озвучивает ответ по мере
+          написания.
+        </p>
+        <div className="flex flex-wrap gap-1">
+          {(
+            [
+              ["last", "У последнего ответа"],
+              ["any", "У длинного ответа на экране"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => update({ floating: id })}
+              className={`rounded-md border px-3 py-1 text-xs ${(tts.floating ?? "last") === id ? "border-gold bg-gold/15 text-gold" : "border-edge text-muted hover:text-parchment"}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </section>
 
       <section className="space-y-2">

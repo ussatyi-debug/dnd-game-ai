@@ -2,8 +2,11 @@ import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { stripEngineBlocks, type SheetProposal, type UndoInfo } from "../lib/engine";
 import { gamePrefs, subscribeGamePrefs } from "../lib/gamePrefs";
-import { isTaggedSpeech, stripSpeakerTag } from "../lib/tts";
+import { isTaggedSpeech, stripSpeakerTag, ttsPlayer, type TtsState } from "../lib/tts";
 import CopyButton from "./CopyButton";
+
+/** Номер «сообщения» для озвучки ответа, который мастер ещё пишет. */
+export const LIVE_ID = -2;
 
 export interface ChatMessage {
   id: number;
@@ -56,6 +59,10 @@ interface ChatPanelProps {
   onRetryTurn?: () => void;
   /** Озвучить ответ мастера. */
   onSpeak: (message: ChatMessage) => void;
+  /** Озвучить ответ, который мастер ещё пишет (потоковый ответ). */
+  onSpeakLive: (text: string) => void;
+  /** Плавающая ▶: у последнего ответа или у любого длинного при прокрутке. */
+  floating: "last" | "any";
   /** Заявка, на которую мастер не ответил из-за сбоя, — под ней кнопка повтора. */
   failedId: number | null;
   onRetry: () => void;
@@ -141,6 +148,8 @@ export default function ChatPanel({
   onUndo,
   onRetryTurn,
   onSpeak,
+  onSpeakLive,
+  floating,
   failedId,
   onRetry,
   onOpenLog,
@@ -153,6 +162,10 @@ export default function ChatPanel({
   const [prefs, setPrefs] = useState(gamePrefs);
   useEffect(() => subscribeGamePrefs(setPrefs), []);
   const [confirmingUndo, setConfirmingUndo] = useState(false);
+  const [tts, setTts] = useState<TtsState | null>(null);
+  useEffect(() => ttsPlayer.subscribe(setTts), []);
+  /** Кому плавающая ▶: ответу, который мастер пишет, или ответу, чья «▶ Озвучить» не видна. */
+  const [floatTarget, setFloatTarget] = useState<number | "stream" | null>(null);
   // Потоковый ответ сильных моделей Claude (приложение): рассказ по мере написания.
   const [streamed, setStreamed] = useState("");
   useEffect(() => {
@@ -171,6 +184,18 @@ export default function ChatPanel({
       stop?.();
     };
   }, [thinking, prefs.streaming]);
+  // Озвучка потока: новые фразы — плееру; ответ готов — дочитывает по итоговому тексту.
+  useEffect(() => {
+    if (streamed) ttsPlayer.feedLive(LIVE_ID, streamed);
+  }, [streamed]);
+  const lastMaster = [...messages].reverse().find((m) => m.author === "master");
+  useEffect(() => {
+    if (thinking || ttsPlayer.liveId() !== LIVE_ID) return;
+    if (lastMaster) ttsPlayer.finishLive(LIVE_ID, lastMaster.id, `Мастер · ${lastMaster.time}`, lastMaster.text);
+    else ttsPlayer.stop();
+    // Ответ пришёл (thinking снят) — один раз на ход.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [thinking]);
   const lastId = messages.at(-1)?.id;
   const lastAuthor = messages.at(-1)?.author;
   const seenLast = useRef<number | undefined>(undefined);
@@ -200,6 +225,43 @@ export default function ChatPanel({
     if (!list || anchorId === undefined) return null;
     return list.querySelector<HTMLElement>(`[data-message-id="${anchorId}"]`);
   }, [anchorId]);
+
+  /**
+   * Плавающая ▶ (решение 30.11.2026): пока мастер пишет — у пишущегося ответа; иначе у последнего
+   * ответа (или у длинного ответа на экране — настройка озвучки), пока его «▶ Озвучить» не видна.
+   * Прокрутка до кнопки — плавающая уходит к ней и прячется.
+   */
+  const updateFloat = useCallback(() => {
+    const list = listRef.current;
+    if (!list) return;
+    if (thinking && streamed) {
+      setFloatTarget("stream");
+      return;
+    }
+    const box = list.getBoundingClientRect();
+    const visible = (el: Element | null) => {
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      return r.bottom > box.top && r.top < box.bottom;
+    };
+    const masters = messages.filter((m) => m.author === "master");
+    const target =
+      floating === "any"
+        ? [...masters]
+            .reverse()
+            .find((m) => m.text.length > 600 && visible(list.querySelector(`[data-message-id="${m.id}"]`)))
+        : masters.at(-1);
+    if (!target) {
+      setFloatTarget(null);
+      return;
+    }
+    setFloatTarget(visible(list.querySelector(`[data-speak="${target.id}"]`)) ? null : target.id);
+  }, [messages, thinking, streamed, floating]);
+  useEffect(() => {
+    updateFloat();
+    window.addEventListener("resize", updateFloat);
+    return () => window.removeEventListener("resize", updateFloat);
+  }, [updateFloat]);
 
   /**
    * Кнопка «к последнему сообщению» — только когда последний ответ целиком ушёл ниже экрана
@@ -308,7 +370,13 @@ export default function ChatPanel({
       </header>
 
       <div className="relative flex min-h-0 flex-1 flex-col">
-      <ol ref={listRef} onScroll={updateJump} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+      <ol
+        ref={listRef}
+        onScroll={() => {
+          updateJump();
+          updateFloat();
+        }}
+        className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
         {messages.filter((m) => !m.hidden).map((m) => (
           <li
             key={m.id}
@@ -357,6 +425,7 @@ export default function ChatPanel({
                   <span className="flex items-center gap-1.5">
                     <button
                       type="button"
+                      data-speak={m.id}
                       onClick={() => onSpeak(m)}
                       aria-label="Озвучить ответ"
                       className="rounded-md border border-edge px-2 py-1 text-xs text-muted hover:border-gold hover:text-parchment"
@@ -408,6 +477,33 @@ export default function ChatPanel({
           </li>
         )}
       </ol>
+      {(() => {
+        const busy =
+          tts !== null &&
+          tts.status !== "idle" &&
+          (floatTarget === "stream" ? ttsPlayer.liveId() === LIVE_ID : tts.messageId === floatTarget);
+        const show = floatTarget !== null && !busy;
+        return (
+          <button
+            type="button"
+            aria-label="Озвучить ответ мастера"
+            aria-hidden={!show}
+            tabIndex={show ? 0 : -1}
+            onClick={() => {
+              if (floatTarget === "stream") onSpeakLive(streamed);
+              else {
+                const m = messages.find((x) => x.id === floatTarget);
+                if (m) onSpeak(m);
+              }
+            }}
+            className={`absolute bottom-3 right-3 z-10 flex h-11 w-11 items-center justify-center rounded-full border border-gold/70 bg-panel text-lg text-gold shadow-lg transition-all duration-300 hover:bg-gold/10 ${
+              show ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-4 opacity-0"
+            }`}
+          >
+            ▶
+          </button>
+        );
+      })()}
       {showJump && (
         <button
           type="button"

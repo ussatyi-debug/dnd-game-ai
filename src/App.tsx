@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { readySignal } from "./lib/gamePrefs";
 import { xpLines } from "./lib/rolls";
 import CharacterSheetPanel from "./components/CharacterSheetPanel";
-import ChatPanel, { type ChatMessage, type MasterMode } from "./components/ChatPanel";
+import ChatPanel, { LIVE_ID, type ChatMessage, type MasterMode } from "./components/ChatPanel";
 import DiceDrawer from "./components/DiceDrawer";
 import KnowledgeBase from "./components/KnowledgeBase";
 import GoalsStrip from "./components/GoalsStrip";
@@ -1488,6 +1488,8 @@ export default function App() {
             onUndo={undoMaster}
             onRetryTurn={retryTurn}
             onSpeak={speak}
+            onSpeakLive={(text) => void ttsPlayer.playLive(LIVE_ID, "Мастер пишет…", text, tts)}
+            floating={tts.floating ?? "last"}
             failedId={failed?.playerId ?? null}
             onRetry={retry}
             onOpenLog={() => setOpenWindow("log")}

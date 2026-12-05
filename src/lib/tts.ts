@@ -54,6 +54,8 @@ export interface TtsSettings {
   volume: number;
   pronunciations: Pronunciation[];
   characters: CharacterVoice[];
+  /** Плавающая ▶: у последнего ответа мастера или у любого длинного ответа при прокрутке. */
+  floating: "last" | "any";
 }
 
 /** Голос движка для пола говорящего. */
@@ -109,6 +111,7 @@ export const DEFAULT_TTS: TtsSettings = {
   volume: 1,
   pronunciations: DEFAULT_PRONUNCIATIONS,
   characters: DEFAULT_CHARACTERS,
+  floating: "last",
 };
 
 const SETTINGS_KEY = "dnd.tts";
@@ -521,6 +524,8 @@ class TtsPlayer {
   private gain: GainNode | null = null;
   private run = 0;
   private current: { messageId: number; label: string; text: string; settings: TtsSettings } | null = null;
+  /** Ответ, который мастер ещё пишет: текст растёт, `done` — ответ готов. */
+  private live: { text: string; done: boolean; wake: (() => void) | null } | null = null;
 
   /** Текущее состояние плеера. */
   snapshot(): TtsState {
@@ -610,6 +615,96 @@ class TtsPlayer {
     } catch (e) {
       if (run === this.run) this.set({ ...IDLE, error: `Озвучка: ${e instanceof Error ? e.message : String(e)}` });
     }
+  }
+
+  /**
+   * Озвучка ответа, который мастер ещё пишет (потоковый ответ Claude): законченные фразы
+   * читаются сразу, озвучка догоняет поток и ждёт новых; фраза с броском пула (🎲) ждёт
+   * итогового текста. Текст подаёт `feedLive`; готовый ответ — `finishLive`.
+   */
+  async playLive(messageId: number, label: string, text: string, settings: TtsSettings) {
+    this.stop();
+    const run = ++this.run;
+    this.current = { messageId, label, text, settings };
+    const live = { text, done: false, wake: null as (() => void) | null };
+    this.live = live;
+    const engine = await this.engine(settings);
+    if (!engine) {
+      this.set({ ...IDLE, error: "Озвучка недоступна: нет голосов Piper и системного синтеза речи." });
+      return;
+    }
+    this.set({ status: "loading", messageId, label, index: 0, total: 0, engine, error: null });
+    const more = () => new Promise<void>((resolve) => (live.wake = resolve));
+    // Системный голос и Android читают целиком — ждём готовый ответ.
+    if (engine === "system" || engine === "android") {
+      while (!live.done) {
+        await more();
+        if (run !== this.run) return;
+      }
+      const c = this.current;
+      if (c) void this.play(c.messageId, c.label, live.text, settings);
+      return;
+    }
+    const ready = (): Segment[] => {
+      const parts = segments(live.text, settings);
+      if (live.done) return parts;
+      const roll = parts.findIndex((p) => p.text.includes("🎲"));
+      return parts.slice(0, Math.max(0, roll >= 0 ? roll : parts.length - 1));
+    };
+    try {
+      if (!this.ctx) this.ctx = new AudioContext();
+      await this.ctx.resume();
+      this.gain = this.ctx.createGain();
+      this.gain.gain.value = settings.volume;
+      this.gain.connect(this.ctx.destination);
+      for (let i = 0; ; ) {
+        if (run !== this.run) return;
+        const parts = ready();
+        const part = parts[i];
+        if (!part) {
+          if (live.done) break;
+          await more();
+          continue;
+        }
+        this.set({ total: Math.max(parts.length, i + 1) });
+        const audio = await this.synth(part, settings);
+        if (run !== this.run) return;
+        if (audio.pcm.length > 0) {
+          this.set({ status: this.state.status === "paused" ? "paused" : "playing", index: i });
+          await this.playBuffer(run, audio.pcm, audio.sampleRate);
+        }
+        i++;
+      }
+      if (run === this.run) this.set(IDLE);
+    } catch (e) {
+      if (run === this.run) this.set({ ...IDLE, error: `Озвучка: ${e instanceof Error ? e.message : String(e)}` });
+    }
+  }
+
+  /** Новый кусок потока для `playLive` (тот же ответ). */
+  feedLive(messageId: number, text: string) {
+    if (!this.live || this.current?.messageId !== messageId) return;
+    this.live.text = text;
+    this.current.text = text;
+    this.live.wake?.();
+  }
+
+  /**
+   * Ответ готов: озвучка продолжает по итоговому тексту с той же фразы (команды убраны, числа
+   * бросков подставлены) и берёт номер готового сообщения.
+   */
+  finishLive(fromId: number, messageId: number, label: string, text: string) {
+    if (!this.live || this.current?.messageId !== fromId) return;
+    this.live.text = text;
+    this.live.done = true;
+    this.current = { ...this.current, messageId, label, text };
+    this.set({ messageId, label });
+    this.live.wake?.();
+  }
+
+  /** Озвучка идёт по ответу, который мастер ещё пишет. */
+  liveId(): number | null {
+    return this.live && !this.live.done && this.state.status !== "idle" ? (this.current?.messageId ?? null) : null;
   }
 
   private playBuffer(run: number, pcm: Float32Array, sampleRate: number): Promise<void> {
@@ -704,6 +799,8 @@ class TtsPlayer {
 
   stop() {
     this.run++;
+    this.live?.wake?.();
+    this.live = null;
     try {
       this.source?.stop();
     } catch {
