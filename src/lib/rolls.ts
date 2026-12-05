@@ -77,19 +77,23 @@ export function rollDetail(roll: RollResult): string {
   return `${roll.values.join(" + ")} = ${roll.total}`;
 }
 
-/** Текст для мастера — в формате кодекса кампании. */
+/**
+ * Текст для мастера — запись лотка: куб и выпавшее («d20: 15», «2d20: 12 и 17 - везунчик»,
+ * «8d6: 2 + 5 + … = 27»). По записи движок узнаёт бросок из лотка (настройка «Броски только
+ * через лоток»).
+ */
 export function rollCopyText(roll: RollResult): string {
   if (roll.luckyFrom !== undefined) {
-    return `${roll.total} - везунчик`;
+    return `2d20: ${roll.luckyFrom} и ${roll.luckySecond ?? roll.total} - везунчик`;
   }
   if (roll.pairMode) {
-    return `${roll.total} - ${pairLabel(roll.pairMode)} (${roll.pairFrom} и ${roll.pairSecond})`;
+    return `2d20: ${roll.pairFrom} и ${roll.pairSecond} - ${pairLabel(roll.pairMode)}`;
   }
   if (roll.die === "d20" && roll.values.length === 2) {
     return `2d20: ${roll.values[0]} и ${roll.values[1]}`;
   }
   if (roll.values.length === 1) {
-    return String(roll.total);
+    return `${roll.die}: ${roll.total}`;
   }
   return `${roll.values.length}${roll.die}: ${roll.values.join(" + ")} = ${roll.total}`;
 }
@@ -103,4 +107,21 @@ export function rollTone(roll: RollResult & { master?: TrayRoll["master"] }): Ro
   if (face === 20) return "crit";
   if (face === 1) return "fumble";
   return "normal";
+}
+
+/**
+ * Строки об опыте для игрока по действиям движка: «✦ Опыт: +2025 каждому — бой в камере»,
+ * «✦ Повышение уровня: Сэр Никис — на длительном отдыхе». Знак ✦ — строка движка: озвучка её
+ * не читает.
+ */
+export function xpLines(actions: { ok: boolean; summary: string }[]): string {
+  const out: string[] = [];
+  for (const a of actions) {
+    if (!a.ok) continue;
+    const m = /(?:^|: )Опыт: \+(\d+) каждому(?: \((.*?)\))?(?:; порог уровня пройден — (.*?) \(повышение на длительном отдыхе\))?$/.exec(a.summary);
+    if (!m) continue;
+    out.push(`✦ Опыт: +${m[1]} каждому${m[2] ? ` — ${m[2]}` : ""}`);
+    if (m[3]) out.push(`✦ Повышение уровня: ${m[3]} — на длительном отдыхе`);
+  }
+  return out.join("\n");
 }

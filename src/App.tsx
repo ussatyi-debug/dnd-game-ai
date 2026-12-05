@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { readySignal } from "./lib/gamePrefs";
+import { xpLines } from "./lib/rolls";
 import CharacterSheetPanel from "./components/CharacterSheetPanel";
 import ChatPanel, { type ChatMessage, type MasterMode } from "./components/ChatPanel";
 import DiceDrawer from "./components/DiceDrawer";
@@ -476,10 +478,17 @@ export default function App() {
       if (turn.fabricated.length > 0) devLog.add("warning", `Бросок не из движка: ${turn.fabricated.join(", ")}`);
       const ok = turn.actions.filter((a) => a.ok).length;
       const failedCount = turn.actions.length - ok;
+      // Опыт начислен — игрок видит это строкой движка под рассказом (мастер о нём молчал, 05.12.2026).
+      const xp = xpLines(turn.actions);
       setMessages((prev) =>
         prev.map((m) =>
           m.id === messageId
-            ? { ...m, fabricated: turn.fabricated, engine: turn.actions.length > 0 ? { ok, failed: failedCount } : undefined }
+            ? {
+                ...m,
+                text: xp && !m.text.includes(xp) ? `${m.text.trimEnd()}\n\n${xp}` : m.text,
+                fabricated: turn.fabricated,
+                engine: turn.actions.length > 0 ? { ok, failed: failedCount } : undefined,
+              }
             : m,
         ),
       );
@@ -687,6 +696,7 @@ export default function App() {
           reply.cache_write_tokens,
         );
         const message = addMessage("master", reply.text, reply.model);
+        readySignal();
         devLog.add(
           "engine",
           `Шаг 1 · ${reply.model}: ${usageLine(reply)}`,
@@ -1140,7 +1150,7 @@ export default function App() {
       setKbCharacter(null);
       setKbFresh(0);
     }
-    if (action === "settings") setSettingsTab("tts");
+    if (action === "settings") setSettingsTab("game");
     setOpenWindow(action);
   }
 
@@ -1170,7 +1180,7 @@ export default function App() {
         setOpenWindow("load");
         return;
       case "settings":
-        setSettingsTab("tts");
+        setSettingsTab("game");
         setOpenWindow("settings");
         return;
       case "reference":

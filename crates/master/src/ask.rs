@@ -139,14 +139,34 @@ fn mark_tray(text: &str, toks: &mut [Token]) {
         let mut j = i + 1;
         let mut prev_end = toks[i].end;
         let mut first = true;
-        while j < toks.len() && toks[j].number().is_some() {
+        let mut after_and = false;
+        while j < toks.len() {
+            // Пара d20 из лотка: «2d20: 12 и 15».
+            if !first
+                && toks[j].word == "и"
+                && toks.get(j + 1).is_some_and(|t| t.number().is_some())
+                && text[prev_end..toks[j].start].trim().is_empty()
+            {
+                prev_end = toks[j].end;
+                after_and = true;
+                j += 1;
+                continue;
+            }
+            if toks[j].number().is_none() {
+                break;
+            }
             let sep = text[prev_end..toks[j].start].trim();
             if sep.contains('=') {
                 toks[j].sum = true;
                 j += 1;
                 break;
             }
-            let fits = if first { sep == ":" || sep.is_empty() } else { sep == "+" || sep == "," };
+            let fits = if first {
+                sep == ":" || sep.is_empty()
+            } else {
+                sep == "+" || sep == "," || (after_and && sep.is_empty())
+            };
+            after_and = false;
             if !fits {
                 break;
             }
@@ -525,9 +545,24 @@ pub fn prepare(session: &Session, player_text: &str) -> (TurnAsk, String) {
         return (ask, player_text.to_string());
     }
     let toks = tokens(player_text);
-    let bare = bare_numbers(&toks);
+    let mut bare = bare_numbers(&toks);
+    // Настройка игры «Броски только через лоток»: число, набранное рукой, — не бросок.
+    let mut by_hand = Vec::new();
+    if session.tray_only() {
+        by_hand = bare.iter().copied().filter(|&i| toks[i].sides.is_none()).collect();
+        bare.retain(|&i| toks[i].sides.is_some());
+    }
+    let hand_mark = if by_hand.is_empty() {
+        String::new()
+    } else {
+        let shown: Vec<&str> = by_hand.iter().map(|&i| toks[i].word.as_str()).collect();
+        format!(
+            "[ЧИСЛА НЕ ИЗ ЛОТКА: {} — не броски; попроси игрока бросить кубы в лотке]\n",
+            shown.join(", ")
+        )
+    };
     if bare.is_empty() {
-        return (ask, player_text.to_string());
+        return (ask, format!("{hand_mark}{player_text}"));
     }
     let words: Vec<String> = toks.iter().map(|t| t.word.clone()).collect();
     let numbers: Vec<Num> = bare
@@ -559,8 +594,10 @@ pub fn prepare(session: &Session, player_text: &str) -> (TurnAsk, String) {
     };
     let Some(roll) = roll else {
         let shown: Vec<String> = numbers.iter().map(|n| n.value.to_string()).collect();
-        let text =
-            format!("[ЧИСЛА В ЗАЯВКЕ: {} — бросок не определён]\n{player_text}", shown.join(", "));
+        let text = format!(
+            "{hand_mark}[ЧИСЛА В ЗАЯВКЕ: {} — бросок не определён]\n{player_text}",
+            shown.join(", ")
+        );
         return (ask, text);
     };
     // Числа кубов мастер не видит: в рассказе игрока они заменены, итог — строкой движка.
@@ -581,6 +618,7 @@ pub fn prepare(session: &Session, player_text: &str) -> (TurnAsk, String) {
         .count();
     let line = roll_line(&roll);
     let text = if rest >= 3 { format!("{line}\n{}", story.trim()) } else { line };
+    let text = format!("{hand_mark}{text}");
     ask.roll = Some(roll);
     (ask, text)
 }
@@ -958,6 +996,16 @@ mod tests {
             .roll
             .unwrap();
         assert_eq!((roll.label.as_str(), roll.dice.clone()), ("Скрытность", vec![15]));
+        // Пара d20 из лотка с везунчиком — больший куб.
+        declare(&mut s, json!({"cmd":"expect_roll","what":"Внимательность"}));
+        assert_eq!(read(&s, "2d20: 12 и 17 - везунчик").roll.unwrap().total(), 17 + p);
+        // «Броски только через лоток»: число, набранное рукой, — не бросок.
+        s.set_tray_only(true);
+        let (ask, text) = prepare(&s, "19 внимательность");
+        assert!(ask.roll.is_none());
+        assert!(text.starts_with("[ЧИСЛА НЕ ИЗ ЛОТКА: 19"), "{text}");
+        assert_eq!(read(&s, "d20: 15").roll.unwrap().total(), 15 + p);
+        s.set_tray_only(false);
     }
 
     #[test]

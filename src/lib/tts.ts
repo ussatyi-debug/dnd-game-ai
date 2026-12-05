@@ -13,6 +13,7 @@
 // версию для Windows), свой сервер озвучки или облачные голоса (OpenAI, Gemini, Яндекс) —
 // см. ttsVoices.ts. Для каждого движка свой мужской и женский голос.
 
+import { gamePrefs } from "./gamePrefs.ts";
 import {
   cloudSynth,
   decodeAudio,
@@ -212,6 +213,11 @@ export function segments(masterText: string, settings: TtsSettings): Segment[] {
   for (const raw of masterText.replace(/```engine[\s\S]*?(```|$)/g, "").split("\n")) {
     const line = raw.trim();
     if (!line) {
+      flush();
+      continue;
+    }
+    // Строка движка «✦ Опыт: …» — для глаз, не для голоса.
+    if (line.startsWith("✦")) {
       flush();
       continue;
     }
@@ -719,7 +725,8 @@ class TtsPlayer {
 
 export const ttsPlayer = new TtsPlayer();
 
-// Приложение свёрнуто или экран погашен — озвучка на паузе; при возврате продолжается,
+// Приложение свёрнуто или экран погашен — озвучка на паузе (если не включена «Озвучка в фоне»);
+// при возврате продолжается,
 // если её поставили на паузу именно поэтому (а не кнопкой).
 if (typeof document !== "undefined") {
   let pausedByHide = false;
@@ -730,6 +737,8 @@ if (typeof document !== "undefined") {
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
+      // Настройка игры «Озвучка в фоне» (по умолчанию): мастер дочитывает, музыка приглушена.
+      if (gamePrefs().ttsInBackground) return;
       if (status === "playing" || status === "loading") {
         ttsPlayer.pause();
         pausedByHide = true;

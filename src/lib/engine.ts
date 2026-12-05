@@ -4,6 +4,7 @@
 // - в приложении — через команды Tauri;
 // - в веб-версии — в браузере, через модуль, скомпилированный из Rust в JavaScript.
 
+import { gamePrefs } from "./gamePrefs";
 import { webAiListModels, webAiSelectModel, webAiSetKey, webAiSettings } from "./browserAi";
 import type { CampaignSpec, HeroSpec } from "./heroSpec";
 import { invoke } from "@tauri-apps/api/core";
@@ -225,6 +226,11 @@ export function rollDice(count: number, sides: number): Promise<ExprRoll> {
   return call<ExprRoll>("roll_expression", { expression: `${count}d${sides}`, critical: false });
 }
 
+/** Настройка игры «Броски только через лоток» — для разбора заявки движком. */
+export function setTrayOnly(on: boolean): Promise<void> {
+  return call<void>("set_tray_only", { on });
+}
+
 /** Переброс d20 чертой «Везунчик». */
 export function luckyReroll(): Promise<LuckyReroll> {
   return call<LuckyReroll>("lucky_reroll");
@@ -269,7 +275,9 @@ export function masterContext(
   shortSheet = false,
   narration = "normal",
 ): Promise<MasterRequest> {
-  return call<MasterRequest>("master_context", { query, kbExtra, twoStep, shortSheet, narration });
+  return setTrayOnly(gamePrefs().rollsFromTray).then(() =>
+    call<MasterRequest>("master_context", { query, kbExtra, twoStep, shortSheet, narration }),
+  );
 }
 
 /** Двухшаговый ход: рассказ для игрока и команды, которые мастер всё же написал в нём. */
@@ -1103,7 +1111,10 @@ export function aiChat(
   shortSheet = false,
   narration = "normal",
 ): Promise<MasterReply> {
-  return invoke<MasterReply>("ai_chat", { history, kbExtra, twoStep, shortSheet, narration });
+  // Настройка «Броски только через лоток» — движку до разбора заявки.
+  return invoke<void>("set_tray_only", { on: gamePrefs().rollsFromTray }).then(() =>
+    invoke<MasterReply>("ai_chat", { history, kbExtra, twoStep, shortSheet, narration }),
+  );
 }
 
 /** Второй шаг двухшагового хода: команды движка по рассказу мастера. */

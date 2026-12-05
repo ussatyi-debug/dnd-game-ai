@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { stripEngineBlocks, type SheetProposal, type UndoInfo } from "../lib/engine";
-import { enterSends } from "../lib/masterPrefs";
+import { gamePrefs, subscribeGamePrefs } from "../lib/gamePrefs";
 import { isTaggedSpeech, stripSpeakerTag } from "../lib/tts";
 import CopyButton from "./CopyButton";
 
@@ -150,11 +150,14 @@ export default function ChatPanel({
 }: ChatPanelProps) {
   const listRef = useRef<HTMLOListElement>(null);
   const [showJump, setShowJump] = useState(false);
+  const [prefs, setPrefs] = useState(gamePrefs);
+  useEffect(() => subscribeGamePrefs(setPrefs), []);
+  const [confirmingUndo, setConfirmingUndo] = useState(false);
   // Потоковый ответ сильных моделей Claude (приложение): рассказ по мере написания.
   const [streamed, setStreamed] = useState("");
   useEffect(() => {
     setStreamed("");
-    if (!thinking || typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+    if (!thinking || !prefs.streaming || typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
     let alive = true;
     let stop: (() => void) | undefined;
     void listen<string>("master-stream", (event) => setStreamed(event.payload))
@@ -167,7 +170,7 @@ export default function ChatPanel({
       alive = false;
       stop?.();
     };
-  }, [thinking]);
+  }, [thinking, prefs.streaming]);
   const lastId = messages.at(-1)?.id;
   const lastAuthor = messages.at(-1)?.author;
   const seenLast = useRef<number | undefined>(undefined);
@@ -334,7 +337,7 @@ export default function ChatPanel({
             {m.author === "master" && (
               <div className="max-w-[92%] rounded-2xl rounded-bl-sm border border-edge bg-ink px-4 py-3">
                 <MasterText text={masterDisplayText(m.text)} />
-                {m.engine && (
+                {m.engine && prefs.serviceLine && (
                   <button
                     type="button"
                     onClick={onOpenLog}
@@ -386,9 +389,10 @@ export default function ChatPanel({
         ))}
         {thinking && streamed && (
           <li>
-            <p className="max-w-[90%] whitespace-pre-wrap rounded-2xl border border-edge px-4 py-3 text-parchment">
-              {streamed}
-            </p>
+            {/* Поток — тем же видом, что готовый ответ: реплики без пометок «[Имя, м]» и «>». */}
+            <div className="max-w-[92%] rounded-2xl rounded-bl-sm border border-edge bg-ink px-4 py-3">
+              <MasterText text={masterDisplayText(streamed.replace(/\[[^\]\n]*$/, ""))} />
+            </div>
           </li>
         )}
         {thinking && (
@@ -483,13 +487,36 @@ export default function ChatPanel({
                 Повторить ход
               </button>
             )}
-            <button
-              type="button"
-              onClick={onUndo}
-              className="rounded-md border border-arcane/60 px-2 py-1 text-arcane hover:bg-arcane/10"
-            >
-              Отменить действия мастера
-            </button>
+            {confirmingUndo ? (
+              <>
+                <span className="self-center text-arcane">Точно отменить?</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmingUndo(false);
+                    onUndo();
+                  }}
+                  className="rounded-md border border-arcane/60 px-2 py-1 text-arcane hover:bg-arcane/10"
+                >
+                  Да
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmingUndo(false)}
+                  className="rounded-md border border-edge px-2 py-1 text-muted hover:text-parchment"
+                >
+                  Нет
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => (prefs.confirmUndo ? setConfirmingUndo(true) : onUndo())}
+                className="rounded-md border border-arcane/60 px-2 py-1 text-arcane hover:bg-arcane/10"
+              >
+                Отменить действия мастера
+              </button>
+            )}
           </span>
         </div>
       )}
@@ -527,7 +554,7 @@ export default function ChatPanel({
           onKeyDown={(e) => {
             // Отправка — кнопкой, Ctrl+Enter, а при включённой настройке — простым Enter.
             if (e.key !== "Enter") return;
-            const send = e.ctrlKey || e.metaKey || (enterSends() && !e.shiftKey);
+            const send = e.ctrlKey || e.metaKey || (gamePrefs().enterSends && !e.shiftKey);
             if (!send) return;
             e.preventDefault();
             const text = draft.trim();

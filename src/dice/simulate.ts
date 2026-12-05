@@ -29,9 +29,32 @@ export const FRAME_RATE = 60;
 const MAX_FRAMES = FRAME_RATE * 6;
 const MIN_FRAMES = FRAME_RATE / 2;
 const CEILING = 9;
-/** Насколько ровно куб должен лежать, чтобы результат читался без сомнений. */
-const MIN_ALIGNMENT = 0.97;
 const MAX_ATTEMPTS = 6;
+/**
+ * Куб замер: за полсекунды сдвинулся меньше STILL_MOVE и почти не повернулся. Зажатый между
+ * соседом и бортом куб мелко дрожит и не засыпает сам — бросок тянулся до 6 с (30.11.2026).
+ */
+const STILL_FRAMES = FRAME_RATE / 2;
+const STILL_MOVE = 0.05;
+/** |cos| половины угла поворота за STILL_FRAMES: ≈ 2,5°. */
+const STILL_TURN = 0.99976;
+
+/**
+ * Насколько ровно куб должен лежать, чтобы верхняя грань читалась без сомнений: ⅔ угла, на
+ * котором грань становится спорной (половина угла между соседними гранями). d6 — до 30°,
+ * d8 — 23°, d12 — 21°, d20 — 14°. Наклон больше — куб стоит на ребре или лёг на соседа.
+ */
+function minAlignment(shape: DieShape): number {
+  let nearest = Math.PI;
+  shape.normals.forEach((a, i) => {
+    for (const b of shape.normals.slice(i + 1)) {
+      const dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+      const angle = Math.acos(Math.max(-1, Math.min(1, dot)));
+      if (angle > 1e-3) nearest = Math.min(nearest, angle);
+    }
+  });
+  return Math.cos((nearest / 2) * (2 / 3));
+}
 
 /** Просчитывает бросок; повторяет, если какой-то куб остался стоять на ребре. */
 export function simulateThrow(kinds: DieKind[], bounds: TrayBounds): Simulation {
@@ -39,7 +62,7 @@ export function simulateThrow(kinds: DieKind[], bounds: TrayBounds): Simulation 
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const simulation = runOnce(kinds, bounds);
     last = simulation;
-    if (simulation.dice.every((d) => alignment(d) >= MIN_ALIGNMENT)) {
+    if (simulation.dice.every((d) => alignment(d) >= minAlignment(d.shape))) {
       return simulation;
     }
   }
@@ -145,6 +168,22 @@ function runOnce(kinds: DieKind[], bounds: TrayBounds): Simulation {
       p.set([body.position.x, body.position.y, body.position.z], frames * 3);
       q.set([body.quaternion.x, body.quaternion.y, body.quaternion.z, body.quaternion.w], frames * 4);
     });
+    if (frames >= Math.max(MIN_FRAMES, STILL_FRAMES)) {
+      bodies.forEach(({ body }, i) => {
+        if (body.sleepState === CANNON.Body.SLEEPING) return;
+        const p = positions[i];
+        const q = quaternions[i];
+        if (!p || !q) return;
+        const a = (frames - STILL_FRAMES) * 3;
+        const b = frames * 3;
+        const moved = Math.hypot((p[b] ?? 0) - (p[a] ?? 0), (p[b + 1] ?? 0) - (p[a + 1] ?? 0), (p[b + 2] ?? 0) - (p[a + 2] ?? 0));
+        const qa = (frames - STILL_FRAMES) * 4;
+        const qb = frames * 4;
+        let dot = 0;
+        for (let k = 0; k < 4; k++) dot += (q[qa + k] ?? 0) * (q[qb + k] ?? 0);
+        if (moved < STILL_MOVE && Math.abs(dot) > STILL_TURN) body.sleep();
+      });
+    }
     const asleep = bodies.every(({ body }) => body.sleepState === CANNON.Body.SLEEPING);
     if (asleep && frames >= MIN_FRAMES) {
       frames++;

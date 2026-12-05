@@ -14,7 +14,7 @@ const ITEMS: { id: MenuAction; label: string; hint?: string }[] = [
   { id: "load", label: "Загрузить сохранение" },
   { id: "knowledge", label: "База знаний" },
   { id: "reference", label: "Справочник", hint: "заклинания, правила" },
-  { id: "settings", label: "Настройки", hint: "озвучка, музыка, ИИ" },
+  { id: "settings", label: "Настройки", hint: "игра, озвучка, музыка, ИИ" },
   { id: "log", label: "Логирование", hint: "разбор ошибок" },
   { id: "help", label: "Инструкция", hint: "пароль мастера, озвучка, сохранения" },
 ];

@@ -111,6 +111,10 @@ pub enum Request {
         slot: SlotRef,
     },
     EngineLog,
+    /// Настройка игры «Броски только через лоток».
+    SetTrayOnly {
+        on: bool,
+    },
     /// Полный лист персонажа: спасброски, навыки, атаки, умения.
     CharacterDetails {
         id: String,
@@ -398,6 +402,10 @@ fn dispatch(session: &mut Session, request: Request) -> Result<Value, String> {
             to_value(session.restore_slot_with(&id, &item_id, slot).map_err(|e| e.to_string())?)
         }
         Request::EngineLog => to_value(session.engine_log()),
+        Request::SetTrayOnly { on } => {
+            session.set_tray_only(on);
+            to_value(on)
+        }
         Request::CharacterDetails { id } => {
             to_value(session.details(&id).map_err(|e| e.to_string())?)
         }

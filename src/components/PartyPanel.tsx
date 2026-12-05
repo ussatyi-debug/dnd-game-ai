@@ -176,6 +176,11 @@ export default function PartyPanel({
                   </div>
                   <span className="font-mono text-xs">
                     {m.hit_points.current}/{m.hit_points.max}
+                    {m.hit_points.temporary > 0 && (
+                      <span className="text-muted" title="Временные хиты">
+                        {" "}+{m.hit_points.temporary}
+                      </span>
+                    )}
                   </span>
                 </div>
                 {m.key_resources.length > 0 && (

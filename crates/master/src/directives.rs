@@ -858,10 +858,9 @@ fn run_global(session: &mut Session, name: &str, cmd: &Value) -> Option<Result<S
         "goal" => (|| -> Result<String, String> {
             let mut edit = goal_edit(cmd);
             edit.status = opt_text(cmd, "status").map(Into::into);
+            // Пустой goal — пропуск без отказа: переспрашивать модель ради него дорого (30.11.2026).
             if edit == GoalEdit::default() {
-                return Err(
-                    "у goal нечего менять: step_done, add_step, log, status, due_day…".into()
-                );
+                return Ok("goal без изменений — пропущен".into());
             }
             engine(session.update_goal(text_field(cmd, "card")?, edit))?;
             Ok(last_log(session))

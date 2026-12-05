@@ -390,6 +390,8 @@ pub struct Session {
     pub(crate) turn_out_of_game: bool,
     /// Опыт за противников последнего закрытого боя по бестиарию.
     pub(crate) combat_xp_hint: u32,
+    /// Настройка игры «Броски только через лоток» (не в сейве: настройка устройства).
+    tray_only: bool,
     /// Поручения спутников (0.10.2).
     pub(crate) tasks: Vec<crate::tasks::CompanionTask>,
     /// Старый чат вне окна истории мастера — для поиска `query chat`. Не сохраняется: интерфейс
@@ -540,6 +542,7 @@ impl Session {
             combat: None,
             turn_out_of_game: false,
             combat_xp_hint: 0,
+            tray_only: false,
             tasks: Vec::new(),
             chat_archive: Vec::new(),
         }
@@ -663,6 +666,15 @@ impl Session {
     /// Запоминает заявку игрока этого хода.
     pub fn set_turn_ask(&mut self, ask: TurnAsk) {
         self.turn_ask = ask;
+    }
+
+    /// Броски игрока — только записи лотка (настройка игры).
+    pub fn tray_only(&self) -> bool {
+        self.tray_only
+    }
+
+    pub fn set_tray_only(&mut self, on: bool) {
+        self.tray_only = on;
     }
 
     /// Бросок, который мастер объявил для следующей заявки игрока.

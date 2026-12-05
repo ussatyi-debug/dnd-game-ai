@@ -871,6 +871,13 @@ fn ai_select_model(
     Ok(settings.view())
 }
 
+/// Настройка игры «Броски только через лоток»: число, набранное рукой, — не бросок.
+#[tauri::command]
+fn set_tray_only(on: bool, state: State<'_, SessionState>) -> Result<(), String> {
+    lock(&state)?.set_tray_only(on);
+    Ok(())
+}
+
 /// Глубина размышлений Claude: "low", "medium", "high", "default"; пустая — по умолчанию.
 #[tauri::command]
 fn ai_set_claude_effort(effort: String, ai: State<'_, AiState>) -> Result<AiSettingsView, String> {
@@ -1346,6 +1353,7 @@ pub fn run() {
             ai_select_model,
             ai_select_update_model,
             ai_set_claude_effort,
+            set_tray_only,
             ai_list_models,
             ai_chat,
             ai_update,

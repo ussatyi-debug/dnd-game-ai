@@ -4,6 +4,7 @@
 
 import { ttsPlayer } from "./tts";
 import { isNight } from "./dayParts.ts";
+import { gamePrefs } from "./gamePrefs.ts";
 
 export type MusicMood = "menu" | "calm" | "travel_day" | "travel_night" | "battle";
 
@@ -104,18 +105,25 @@ class MusicPlayer {
     };
     window.addEventListener("pointerdown", unlock);
     window.addEventListener("keydown", unlock);
-    // Приложение свёрнуто или экран погашен — музыка на паузе, при возврате продолжается.
+    // Приложение свёрнуто или экран погашен — музыка на паузе (настройка игры может оставить её
+    // играть). При возврате: настроение сцены сменилось, пока приложение было в фоне (бой кончился,
+    // 30.11.2026), — играет трек нового настроения, иначе прежний продолжается.
     document.addEventListener("visibilitychange", () => {
-      this.hidden = document.visibilityState === "hidden";
+      const hidden = document.visibilityState === "hidden";
       const el = this.current?.el;
-      if (this.hidden) {
+      if (hidden) {
+        if (gamePrefs().musicInBackground) return;
+        this.hidden = true;
         el?.pause();
         void this.audio?.ctx.suspend().catch(() => undefined);
-      } else {
-        void this.audio?.ctx.resume().catch(() => undefined);
-        if (el) void el.play().catch(() => undefined);
-        else void this.apply();
+        return;
       }
+      const wasHidden = this.hidden;
+      this.hidden = false;
+      void this.audio?.ctx.resume().catch(() => undefined);
+      if (this.current && this.mood && this.current.track.mood !== this.mood) void this.apply();
+      else if (el && wasHidden) void el.play().catch(() => undefined);
+      else if (!el) void this.apply();
     });
     ttsPlayer.subscribe((s) => {
       const ducked = s.status === "playing" || s.status === "loading";
@@ -213,18 +221,20 @@ class MusicPlayer {
       }, { once: true });
     }
     el.preload = "auto";
-    const pool = async () => (await this.list()).filter((t) => t.mood === track.mood);
+    // Следующий трек — по настроению сцены сейчас, а не закончившегося трека.
+    const pool = async () => (await this.list()).filter((t) => t.mood === (this.mood ?? track.mood));
     // Сбой файла или декодера — через пару секунд следующий трек того же настроения.
     el.addEventListener("error", () => {
       window.setTimeout(() => {
         if (this.current?.el !== el) return;
-        void pool().then((p) => this.start(this.pick(p.length > 1 ? p.filter((t) => t.id !== track.id) : p)));
+        void pool().then((p) => p.length > 0 && this.start(this.pick(p.length > 1 ? p.filter((t) => t.id !== track.id) : p)));
       }, 2000);
     });
     el.addEventListener("ended", () => {
       void pool().then((p) => {
         if (this.current?.el !== el) return;
-        if (p.length <= 1) {
+        if (p.length === 0) return;
+        if (p.length === 1 && p[0]?.id === track.id) {
           el.currentTime = track.start ?? 0;
           void el.play().catch(() => undefined);
         } else {

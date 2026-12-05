@@ -726,15 +726,23 @@ impl Session {
             return Err(EngineError::ZeroAmount);
         }
         // «Прошло 30 минут»: часы считает движок, а не модель.
+        // И «time», и «advance» (лог 30.11.2026): часы двигает «advance», «time» только
+        // сверяется — без отказа и лишнего запроса к модели.
+        let mut named_part = None;
+        if change.advance.is_some()
+            && self.scene.time.as_deref().and_then(crate::clock::minutes).is_some()
+        {
+            if let Some(time) = change.time.take() {
+                named_part = Some(time);
+            }
+        } else if change.advance.is_some() && change.time.is_some() {
+            change.advance = None;
+        }
         let advanced = change.advance;
         if let Some(advance) = change.advance.take() {
             let clock_now = self.scene.time.as_deref().and_then(crate::clock::minutes);
             let now = match (&change.time, clock_now) {
-                (Some(_), _) => {
-                    return Err(self.scene_refusal(EngineError::SceneAdvance(
-                        "пришли либо «time», либо «advance»".into(),
-                    )))
-                }
+                (Some(_), _) => unreachable!("time и advance разведены выше"),
                 (None, None) => {
                     return Err(self.scene_refusal(EngineError::SceneAdvance(
                         "время сцены не указано: пришли «time» — часть суток («утро», «вечер»)"
@@ -750,6 +758,16 @@ impl Session {
             let total = now + advance;
             let days = u32::try_from(total / crate::clock::DAY_MINUTES).unwrap_or(0);
             change.time = Some(crate::clock::hhmm(total));
+            if let Some(named) = named_part {
+                let got = crate::clock::day_part(total.rem_euclid(crate::clock::DAY_MINUTES)).name;
+                let same = crate::clock::day_part_of(&named).is_none_or(|p| p.name == got);
+                if !same {
+                    self.log(format!(
+                        "Сцена: «{}» не сошлось с прошедшим временем — по «advance» сейчас {got}",
+                        named.trim()
+                    ));
+                }
+            }
             if days > 0 {
                 change.day = Some(change.day.unwrap_or(self.scene.day) + days);
             }
@@ -1100,7 +1118,10 @@ mod tests {
         s.change_scene(go(6 * 60)).unwrap();
         assert_eq!(s.scene().time.as_deref(), Some("00:35"));
         assert_eq!(s.scene().day, day + 1);
-        assert!(s.change_scene(SceneChange { advance: Some(10), ..at("01:00") }).is_err());
+        // И «time», и «advance»: часы двигает «advance», расхождение — в журнал, без отказа.
+        s.change_scene(SceneChange { advance: Some(10), ..at("утро") }).unwrap();
+        assert_eq!(s.scene().time.as_deref(), Some("00:45"));
+        assert!(s.engine_log().iter().any(|l| l.contains("не сошлось")));
         // Слово — опорный час части суток; та же часть — часы не меняются.
         s.change_scene(at("утро")).unwrap();
         assert_eq!(s.scene().time.as_deref(), Some("07:00"));

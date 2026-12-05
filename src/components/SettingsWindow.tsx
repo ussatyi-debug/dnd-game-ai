@@ -1,6 +1,6 @@
-// Окно «Настройки»: озвучка и ИИ-мастер.
+// Окно «Настройки»: игра, озвучка, музыка и ИИ-мастер.
 
-import { enterSends, setEnterSends } from "../lib/masterPrefs";
+import { gamePrefs, setGamePrefs, type GamePrefs, type ReadySignal } from "../lib/gamePrefs";
 import { useEffect, useState } from "react";
 import { DEFAULT_CHARACTERS, DEFAULT_PRONUNCIATIONS, saveTtsSettings, type Gender, type TtsSettings } from "../lib/tts";
 import TtsEnginePanel from "./TtsEnginePanel";
@@ -8,7 +8,7 @@ import { musicPlayer, saveMusicSettings, type MusicSettings, type MusicState, ty
 import AiSettingsWindow, { type AiSettingsWindowProps } from "./AiSettingsWindow";
 import Modal from "./Modal";
 
-export type SettingsTab = "tts" | "music" | "ai";
+export type SettingsTab = "game" | "tts" | "music" | "ai";
 
 type AiProps = Omit<AiSettingsWindowProps, "embedded" | "onClose">;
 
@@ -29,6 +29,100 @@ const MOOD_LABEL: Record<MusicTrack["mood"], string> = {
   travel_night: "Путешествие ночью",
   battle: "Бой",
 };
+
+function Toggle({ label, hint, checked, onChange }: { label: string; hint: string; checked: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <label className="flex items-start gap-2">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[var(--color-gold)]" />
+      <span>
+        {label}
+        <span className="block text-xs text-muted">{hint}</span>
+      </span>
+    </label>
+  );
+}
+
+const SIGNALS: [ReadySignal, string][] = [
+  ["off", "Нет"],
+  ["sound", "Звук"],
+  ["vibrate", "Вибрация"],
+];
+
+function GameSettingsPanel() {
+  const [prefs, setPrefs] = useState<GamePrefs>(gamePrefs);
+  const update = (patch: Partial<GamePrefs>) => setPrefs(setGamePrefs(patch));
+  return (
+    <div className="space-y-5 p-4 text-sm">
+      <section className="space-y-3">
+        <h3 className="font-serif text-gold">Заявка и броски</h3>
+        <Toggle
+          label="Enter отправляет заявку"
+          hint="Перенос строки — Shift+Enter. Без галочки Enter делает новую строку, а отправка — кнопкой или Ctrl+Enter."
+          checked={prefs.enterSends}
+          onChange={(enterSends) => update({ enterSends })}
+        />
+        <Toggle
+          label="Броски только через лоток"
+          hint="Бросок — только запись лотка («d20: 15», «8d6: 2 + 5 + … = 27»). Число, набранное рукой, мастер не считает броском и попросит бросить кубы."
+          checked={prefs.rollsFromTray}
+          onChange={(rollsFromTray) => update({ rollsFromTray })}
+        />
+      </section>
+      <section className="space-y-3">
+        <h3 className="font-serif text-gold">Ответ мастера</h3>
+        <Toggle
+          label="Потоковый текст"
+          hint="Сильные модели Claude: рассказ виден по мере написания. Без галочки — ответ целиком, когда готов."
+          checked={prefs.streaming}
+          onChange={(streaming) => update({ streaming })}
+        />
+        <Toggle
+          label="Служебная строка под ответом"
+          hint="«⚙ движок: N команд · отказов» — по нажатию открывает «Логирование»."
+          checked={prefs.serviceLine}
+          onChange={(serviceLine) => update({ serviceLine })}
+        />
+        <Toggle
+          label="Подтверждать «Отменить действия мастера»"
+          hint="Отмена спросит «Точно отменить?» — чтобы не нажать случайно."
+          checked={prefs.confirmUndo}
+          onChange={(confirmUndo) => update({ confirmUndo })}
+        />
+        <div>
+          <span>Сигнал, когда ответ готов</span>
+          <div className="mt-1 flex gap-1">
+            {SIGNALS.map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => update({ readySignal: id })}
+                className={`rounded-md border px-3 py-1 text-xs ${prefs.readySignal === id ? "border-gold bg-gold/15 text-gold" : "border-edge text-muted hover:text-parchment"}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <span className="block text-xs text-muted">Где вибрации нет (ПК), вместо неё — звук.</span>
+        </div>
+      </section>
+      <section className="space-y-3">
+        <h3 className="font-serif text-gold">Приложение свёрнуто</h3>
+        <Toggle
+          label="Озвучка дочитывает в фоне"
+          hint="Мастер продолжает читать, музыка остаётся приглушённой. Без галочки озвучка встаёт на паузу и продолжается при возврате."
+          checked={prefs.ttsInBackground}
+          onChange={(ttsInBackground) => update({ ttsInBackground })}
+        />
+        <Toggle
+          label="Музыка играет в фоне"
+          hint="Без галочки музыка на паузе, пока приложение свёрнуто или экран погашен."
+          checked={prefs.musicInBackground}
+          onChange={(musicInBackground) => update({ musicInBackground })}
+        />
+      </section>
+    </div>
+  );
+}
 
 function MusicSettingsPanel({ music, onChange }: { music: MusicSettings; onChange: (s: MusicSettings) => void }) {
   const [tracks, setTracks] = useState<MusicTrack[] | null>(null);
@@ -107,7 +201,7 @@ function TtsSettingsPanel({ tts, onChange }: { tts: TtsSettings; onChange: (s: T
           <input
             type="range"
             min={0.7}
-            max={1.5}
+            max={2}
             step={0.05}
             value={tts.rate}
             onChange={(e) => update({ rate: Number(e.target.value) })}
@@ -115,6 +209,9 @@ function TtsSettingsPanel({ tts, onChange }: { tts: TtsSettings; onChange: (s: T
           />
           <span className="w-10 text-right font-mono text-xs">{tts.rate.toFixed(2)}</span>
         </label>
+        {tts.engine === "gemini" && (
+          <p className="text-xs text-muted">Голоса Gemini скорость не меняют — читают в своём темпе.</p>
+        )}
         <label className="flex items-center gap-3">
           <span className="w-24">Громкость</span>
           <input
@@ -185,20 +282,6 @@ function TtsSettingsPanel({ tts, onChange }: { tts: TtsSettings; onChange: (s: T
       </section>
 
       <section className="space-y-2">
-        <label className="mb-3 flex items-start gap-2 text-sm">
-          <input
-            type="checkbox"
-            defaultChecked={enterSends()}
-            onChange={(e) => setEnterSends(e.target.checked)}
-          />
-          <span>
-            Enter отправляет заявку
-            <span className="block text-xs text-muted">
-              Перенос строки — Shift+Enter. Без галочки Enter делает новую строку, а отправка — кнопкой или
-              Ctrl+Enter.
-            </span>
-          </span>
-        </label>
         <h3 className="font-serif text-gold">Произношение</h3>
         <p className="text-xs text-muted">
           Как читать слово: поставьте «+» после ударной гласной (Ни+кис) или напишите слово так, как оно
@@ -271,9 +354,10 @@ export default function SettingsWindow({ initialTab, onClose, tts, onTtsChange, 
 
   return (
     <Modal title="Настройки" onClose={onClose} size="lg">
-      <div className="grid grid-cols-3 gap-1 border-b border-edge p-2" role="tablist">
+      <div className="grid grid-cols-4 gap-1 border-b border-edge p-2" role="tablist">
         {(
           [
+            ["game", "Игра"],
             ["tts", "Озвучка"],
             ["music", "Музыка"],
             ["ai", "ИИ-мастер"],
@@ -291,7 +375,9 @@ export default function SettingsWindow({ initialTab, onClose, tts, onTtsChange, 
           </button>
         ))}
       </div>
-      {tab === "tts" ? (
+      {tab === "game" ? (
+        <GameSettingsPanel />
+      ) : tab === "tts" ? (
         <TtsSettingsPanel tts={tts} onChange={changeTts} />
       ) : tab === "music" ? (
         <MusicSettingsPanel music={music} onChange={changeMusic} />
