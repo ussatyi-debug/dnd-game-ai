@@ -68,10 +68,6 @@ export function setAutosaveCampaign(id: string): void {
   campaignId = id;
 }
 
-export function autosaveCampaign(): string {
-  return campaignId;
-}
-
 /** Имя записи хранилища: у «Дома Стрэндж» — прежнее, чтобы старые автосохранения остались видны. */
 function webKey(slot: number): string {
   return campaignId === "strange" ? `autosave_${slot}` : `autosave_${campaignId}_${slot}`;

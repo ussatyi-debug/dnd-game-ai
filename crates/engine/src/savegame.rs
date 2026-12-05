@@ -9,8 +9,8 @@
 use crate::character::{Character, HitPoints};
 use crate::creation::{build_party, Campaign};
 use crate::error::EngineError;
-use crate::fixtures::{demo_party, GUNTHER_PREPARED, VALERIA_PREPARED};
-use crate::inventory::{Inventory, NewItem, ON_PERSON};
+use crate::fixtures::demo_party;
+use crate::inventory::Inventory;
 use crate::knowledge::{CustomCard, KbOverride, MasterNote};
 use crate::profile::HitDice;
 use crate::resource::ResourcePool;
@@ -239,235 +239,11 @@ pub(crate) fn apply_character(c: &mut Character, saved: SavedCharacter, report: 
 
     match saved.inventory {
         Some(mut inv) => match inv.validate_loaded() {
-            Ok(()) => {
-                // Листы до 0.9.10: «Стрел ×20» — название в именительном падеже.
-                if inv.fix_genitive_names() > 0 {
-                    report.push(format!(
-                        "{name}: названия предметов исправлены («Стрел» → «Стрелы»)"
-                    ));
-                }
-                c.inventory = inv;
-            }
+            Ok(()) => c.inventory = inv,
             Err(e) => report.push(format!("{name}: инвентарь из приложения ({e})")),
         },
         None => report.push(format!("{name}: инвентарь — из приложения")),
     }
-}
-
-/// Разовые исправления сохранений до 0.8.0 (формат 4): лист Валерии приведён к правилам —
-/// подготовленные заклинания по листу и Палочка военного мага у неё, а не в сейфе особняка.
-fn migrate_to_v5(party: &mut [Character]) -> Vec<String> {
-    const WAND: &str = "Палочка военного мага +1";
-    let mut report = Vec::new();
-    let Some(vi) = party.iter().position(|c| c.id == "npc.valeria") else {
-        return report;
-    };
-    let cleric = party[vi]
-        .spellcasting
-        .as_mut()
-        .and_then(|sc| sc.casters.iter_mut().find(|c| c.id == "cleric"));
-    if let Some(caster) = cleric {
-        caster.prepared = VALERIA_PREPARED.iter().map(|s| (*s).to_string()).collect();
-        report.push("Валерия: подготовленные заклинания — по исправленному листу (0.8.0)".into());
-    }
-    if party[vi].inventory.items.iter().any(|i| i.name == WAND) {
-        return report;
-    }
-    let item = NewItem {
-        name: WAND.into(),
-        quantity: 1,
-        container: ON_PERSON.into(),
-        category: "Снаряжение".into(),
-        notes: "настроена; +1 к атакам заклинаниями".into(),
-    };
-    if party[vi].inventory.add(item).is_err() {
-        return report;
-    }
-    if let Some(nikis) = party.iter_mut().find(|c| c.id == "pc.nikis") {
-        let wand = nikis.inventory.items.iter().find(|i| i.name == WAND).map(|i| i.id.clone());
-        if let Some(id) = wand {
-            // Одна из палочек сейфа теперь у Валерии.
-            let _ = nikis.inventory.remove(&id, 1);
-        }
-    }
-    report.push(format!("Валерия: {WAND} теперь у неё (из сейфа особняка)"));
-    report
-}
-
-/// Разовые исправления сохранений до 0.9.0 (формат 5): Брокк получил 9 уровень.
-fn migrate_to_v6(party: &mut [Character]) -> Vec<String> {
-    let mut report = Vec::new();
-    let Some(brokk) = party.iter_mut().find(|c| c.id == "npc.brokk") else {
-        return report;
-    };
-    // Был с полными хитами 8 уровня — остаётся с полными.
-    if brokk.hit_points.current >= 76 {
-        brokk.hit_points.current = brokk.hit_points.max;
-    }
-    for dice in &mut brokk.profile.hit_dice {
-        dice.current = (dice.current + 1).min(dice.total);
-    }
-    for item in &mut brokk.inventory.items {
-        if item.name == "Латная кираса" {
-            item.name = "Дварфийские латы".into();
-        }
-    }
-    report.push("Брокк: 9 уровень — хиты, кость хитов и доспех по новому листу (0.9.0)".into());
-    report
-}
-
-/// Разовые исправления сохранений до 0.9.1 (формат 6): Никис получил 11 уровень (Колдун 8).
-fn migrate_to_v7(party: &mut [Character]) -> Vec<String> {
-    let Some(nikis) = party.iter_mut().find(|c| c.id == "pc.nikis") else {
-        return Vec::new();
-    };
-    // Был с полными хитами 10 уровня — остаётся с полными.
-    if nikis.hit_points.current >= 49 {
-        nikis.hit_points.current = nikis.hit_points.max;
-    }
-    for dice in &mut nikis.profile.hit_dice {
-        dice.current = (dice.current + 1).min(dice.total);
-    }
-    vec!["Никис: 11 уровень (Колдун 8) — хиты и кость хитов по новому листу (0.9.1)".into()]
-}
-
-/// Максимумы пулов листов «Дома Стрэндж» до перевода на правила 2024 года (формат 9, 0.9.13).
-const V9_POOL_MAX: &[(&str, &str, u32)] = &[
-    ("pc.nikis", "feat.lucky", 3),
-    ("pc.nikis", "warlock.dark_ones_luck", 2),
-    ("pc.nikis", "rogue.wails_from_the_grave", 4),
-    ("pc.nikis", "feat.metamagic_adept", 2),
-    ("pc.nikis", "item.pact_rod.slot", 1),
-    ("pc.nikis", "item.ocular.hadar", 1),
-    ("pc.nikis", "feat.shadow_touched.invisibility", 1),
-    ("pc.nikis", "feat.shadow_touched.fear", 1),
-    ("pc.nikis", "pact.slots", 2),
-    ("npc.corvus", "monk.ki", 8),
-    ("npc.corvus", "monk.wholeness_of_body", 1),
-    ("npc.corvus", "item.ki_beads", 1),
-    ("npc.gunther", "paladin.lay_on_hands", 40),
-    ("npc.gunther", "paladin.channel_divinity", 1),
-    ("npc.gunther", "slots.1", 4),
-    ("npc.gunther", "slots.2", 3),
-    ("npc.valeria", "cleric.channel_divinity", 2),
-    ("npc.valeria", "cleric.sentinel", 5),
-    ("npc.valeria", "cleric.eyes_of_grave", 5),
-    ("npc.valeria", "item.pearl_of_power", 1),
-    ("npc.valeria", "slots.1", 4),
-    ("npc.valeria", "slots.2", 3),
-    ("npc.valeria", "slots.3", 3),
-    ("npc.valeria", "slots.4", 2),
-    ("npc.brokk", "fighter.superiority", 5),
-    ("npc.brokk", "fighter.second_wind", 1),
-    ("npc.brokk", "fighter.action_surge", 1),
-    ("npc.brokk", "fighter.indomitable", 1),
-    ("npc.brokk", "item.titan_helm", 1),
-];
-
-/// Что было потрачено в старом листе: урон, ресурсы, кости хитов (до применения файла).
-struct SpentBefore2024 {
-    id: String,
-    /// Недостающие хиты; `None` — хиты в файле не записаны. Ноль хитов — `Some(u32::MAX)`.
-    damage: Option<u32>,
-    /// Потрачено из пула: id → сколько.
-    pools: Vec<(String, u32)>,
-    /// Потрачено костей хитов.
-    hit_dice: Option<u32>,
-}
-
-fn spent_before_2024(saved: &[SavedCharacter]) -> Vec<SpentBefore2024> {
-    saved
-        .iter()
-        .map(|c| SpentBefore2024 {
-            id: c.id.clone(),
-            damage: c.hit_points.map(|hp| {
-                if hp.current == 0 {
-                    u32::MAX
-                } else {
-                    hp.max.saturating_sub(hp.current)
-                }
-            }),
-            pools: c
-                .resources
-                .iter()
-                .flatten()
-                .filter_map(|p| {
-                    V9_POOL_MAX
-                        .iter()
-                        .find(|(who, id, _)| *who == c.id && *id == p.id)
-                        .map(|(_, _, max)| (p.id.clone(), max.saturating_sub(p.current)))
-                })
-                .collect(),
-            hit_dice: c
-                .profile
-                .as_ref()
-                .map(|p| p.hit_dice.iter().map(|d| d.total.saturating_sub(d.current)).sum()),
-        })
-        .collect()
-}
-
-/// Сохранения до 0.9.14 (формат 9): отряд «Дома Стрэндж» переведён на правила 2024 года
-/// (листы Дня 98). Потраченное в игре переносится на новые максимумы: урон, израсходованные
-/// заряды и кости хитов остаются израсходованными, полное остаётся полным.
-fn migrate_to_v10(party: &mut [Character], spent: &[SpentBefore2024]) -> Vec<String> {
-    let mut report = Vec::new();
-    for c in party.iter_mut() {
-        let Some(before) = spent.iter().find(|s| s.id == c.id) else {
-            continue;
-        };
-        if let Some(damage) = before.damage {
-            let max = c.hit_points.max;
-            c.hit_points.current =
-                if damage == u32::MAX { 0 } else { max.saturating_sub(damage).max(1) };
-        }
-        for (id, used) in &before.pools {
-            if let Ok(pool) = c.resource_mut(id) {
-                let target = pool.max().saturating_sub(*used);
-                let now = pool.current();
-                if target > now {
-                    let _ = pool.restore(target - now);
-                }
-            }
-        }
-        if let Some(used) = before.hit_dice {
-            let mut left = used;
-            for dice in &mut c.profile.hit_dice {
-                let take = left.min(dice.total);
-                dice.current = dice.total - take;
-                left -= take;
-            }
-        }
-        let prepared: Option<&[&str]> = match c.id.as_str() {
-            "npc.valeria" => Some(VALERIA_PREPARED),
-            "npc.gunther" => Some(GUNTHER_PREPARED),
-            _ => None,
-        };
-        if let (Some(list), Some(sc)) = (prepared, c.spellcasting.as_mut()) {
-            if let Some(caster) = sc.casters.first_mut() {
-                caster.prepared = list.iter().map(|s| (*s).to_string()).collect();
-            }
-        }
-        if c.id == "pc.nikis" && c.profile.xp.is_some_and(|xp| xp < 100_000) {
-            c.profile.xp = Some(106_500);
-        }
-        let classes: Vec<String> =
-            c.classes.iter().map(|k| format!("{} {}", k.class, k.level)).collect();
-        if !classes.is_empty() {
-            report.push(format!(
-                "{}: лист по правилам 2024 года (День 98) — {}, хиты {}/{}{}",
-                c.name,
-                classes.join(" / "),
-                c.hit_points.current,
-                c.hit_points.max,
-                if prepared.is_some() {
-                    ", подготовленные заклинания по новому листу"
-                } else {
-                    ""
-                },
-            ));
-        }
-    }
-    report
 }
 
 impl Session {
@@ -476,7 +252,7 @@ impl Session {
     pub fn load(&mut self, save: SaveData) -> Result<LoadReport, EngineError> {
         if save.format_version < MIN_SAVE_FORMAT {
             return Err(EngineError::InvalidSave(format!(
-                "формат {} — сохранения до версии 0.5.0 не поддерживаются",
+                "формат {} — сохранения до версии 0.9.14 не поддерживаются",
                 save.format_version
             )));
         }
@@ -495,12 +271,6 @@ impl Session {
                 .map_err(|e| EngineError::InvalidSave(e.to_string()))?,
             None => demo_party(),
         };
-        let strange = save.campaign.is_none();
-        let spent = if strange && save.format_version < 10 {
-            spent_before_2024(&save.party)
-        } else {
-            Vec::new()
-        };
         let mut saved_party = save.party;
         for c in &mut party {
             match saved_party.iter().position(|s| s.id == c.id) {
@@ -510,18 +280,6 @@ impl Session {
         }
         for s in saved_party {
             report.push(format!("Персонаж «{}» из файла не найден в приложении — пропущен", s.id));
-        }
-        if strange && save.format_version < 5 {
-            report.extend(migrate_to_v5(&mut party));
-        }
-        if strange && save.format_version < 6 {
-            report.extend(migrate_to_v6(&mut party));
-        }
-        if strange && save.format_version < 7 {
-            report.extend(migrate_to_v7(&mut party));
-        }
-        if strange && save.format_version < 10 {
-            report.extend(migrate_to_v10(&mut party, &spent));
         }
 
         let mut notes = save.notes;
@@ -567,7 +325,6 @@ impl Session {
         // Бой и очередь инициативы восстанавливаются: загрузка посреди боя продолжает его.
         self.initiative = save.initiative.into_iter().map(|e| (e.name, e.value)).collect();
         self.combat = save.combat;
-        self.combat_reports.clear();
         self.turn_out_of_game = false;
         self.turn_rolls.clear();
         self.last_turn_rolls.clear();
@@ -783,58 +540,6 @@ mod tests {
     }
 
     #[test]
-    fn old_saves_get_valeria_fixes_once() {
-        const WAND: &str = "Палочка военного мага +1";
-        let s = session();
-        let mut save = round_trip(&s);
-        save.format_version = 4;
-        let wands = |save: &mut SaveData, id: &str| -> u32 {
-            let c = save.party.iter_mut().find(|c| c.id == id).unwrap();
-            c.inventory
-                .as_ref()
-                .unwrap()
-                .items
-                .iter()
-                .filter(|i| i.name == WAND)
-                .map(|i| i.quantity)
-                .sum()
-        };
-        // Как в файле 0.7.0: палочек в сейфе две, у Валерии нет, подготовлено старое.
-        let valeria = save.party.iter_mut().find(|c| c.id == "npc.valeria").unwrap();
-        valeria.inventory.as_mut().unwrap().items.retain(|i| i.name != WAND);
-        valeria.spellcasting.as_mut().unwrap().casters[0].prepared =
-            vec!["bless".into(), "locate-object".into()];
-        let nikis = save.party.iter_mut().find(|c| c.id == "pc.nikis").unwrap();
-        nikis
-            .inventory
-            .as_mut()
-            .unwrap()
-            .items
-            .iter_mut()
-            .find(|i| i.name == WAND)
-            .unwrap()
-            .quantity = 2;
-        assert_eq!(wands(&mut save, "pc.nikis"), 2);
-
-        let mut loaded = session();
-        let report = loaded.load(save).unwrap();
-        assert!(report.supplemented.iter().any(|r| r.contains("Палочка")));
-        let valeria = loaded.character("npc.valeria").unwrap();
-        assert!(valeria.inventory.find_item(WAND).is_ok());
-        let prepared = &valeria.spellcasting.as_ref().unwrap().casters[0].prepared;
-        assert_eq!(prepared.len(), 15);
-        assert!(!prepared.contains(&"locate-object".to_string()));
-        assert!(prepared.contains(&"sending".to_string()));
-        let nikis = loaded.character("pc.nikis").unwrap();
-        assert_eq!(nikis.inventory.find_item(WAND).unwrap().quantity, 1);
-
-        // Новый формат повторно не исправляется.
-        let again = round_trip(&loaded);
-        let report = session().load(again).unwrap();
-        assert!(report.supplemented.is_empty(), "{:?}", report.supplemented);
-    }
-
-    #[test]
     fn nikis_level_twelve_2024() {
         let s = session();
         let n = s.character("pc.nikis").unwrap();
@@ -881,19 +586,6 @@ mod tests {
         assert_eq!(b.resource("fighter.second_wind").unwrap().max(), 4);
         assert_eq!(b.resource("fighter.superiority").unwrap().max(), 5);
         assert_eq!((b.hit_points.max, b.armor_class, b.speed_ft), (124, 20, 30));
-
-        let mut save = round_trip(&s);
-        save.format_version = 5;
-        let brokk = save.party.iter_mut().find(|c| c.id == "npc.brokk").unwrap();
-        brokk.hit_points = Some(HitPoints { current: 76, max: 76, temporary: 0 });
-        let inv = brokk.inventory.as_mut().unwrap();
-        inv.items.iter_mut().find(|i| i.name == "Дварфийские латы").unwrap().name =
-            "Латная кираса".into();
-        let mut loaded = session();
-        loaded.load(save).unwrap();
-        let b = loaded.character("npc.brokk").unwrap();
-        assert_eq!(b.hit_points.current, 124);
-        assert!(b.inventory.find_item("Дварфийские латы").is_ok());
     }
 
     #[test]
@@ -920,59 +612,6 @@ mod tests {
         assert_eq!(v.resource("slots.5").unwrap().max(), 2);
         assert_eq!(v.resource("cleric.sentinel").unwrap().max(), 5);
         assert_eq!(v.resource("cleric.eyes_of_grave").unwrap().max(), 5);
-    }
-
-    #[test]
-    fn strange_saves_before_2024_keep_what_was_spent() {
-        let s = session();
-        let mut save = round_trip(&s);
-        save.format_version = 9;
-        fn saved<'a>(save: &'a mut SaveData, id: &str) -> &'a mut SavedCharacter {
-            save.party.iter_mut().find(|c| c.id == id).unwrap()
-        }
-        // Как в файле 0.9.13: Никис 11 уровня ранен, потратил 2 Везунчика и 2 кости хитов.
-        let nikis = saved(&mut save, "pc.nikis");
-        nikis.hit_points = Some(HitPoints { current: 40, max: 58, temporary: 0 });
-        for p in nikis.resources.as_mut().unwrap() {
-            if p.id == "feat.lucky" {
-                p.current = 1;
-            }
-        }
-        nikis.profile.as_mut().unwrap().hit_dice = vec![HitDice { die: 8, current: 9, total: 11 }];
-        nikis.profile.as_mut().unwrap().xp = Some(95_000);
-        let gunther = saved(&mut save, "npc.gunther");
-        gunther.hit_points = Some(HitPoints { current: 72, max: 72, temporary: 0 });
-        for p in gunther.resources.as_mut().unwrap() {
-            if p.id == "paladin.lay_on_hands" {
-                p.current = 30;
-            }
-        }
-        gunther.spellcasting.as_mut().unwrap().casters[0].prepared =
-            vec!["bless".into(), "branding-smite".into()];
-        let corvus = saved(&mut save, "npc.corvus");
-        corvus.hit_points = Some(HitPoints { current: 0, max: 59, temporary: 0 });
-
-        let mut loaded = session();
-        let report = loaded.load(save).unwrap();
-        let n = loaded.character("pc.nikis").unwrap();
-        assert_eq!((n.hit_points.current, n.hit_points.max), (41, 59));
-        assert_eq!(n.resource("feat.lucky").unwrap().current(), 3);
-        assert_eq!(n.resource("feat.lucky").unwrap().max(), 5);
-        assert_eq!(n.profile.hit_dice[0].current, 10);
-        assert_eq!(n.profile.xp, Some(106_500));
-        let g = loaded.character("npc.gunther").unwrap();
-        assert_eq!(g.hit_points.current, 104, "полные хиты остаются полными");
-        assert_eq!(g.resource("paladin.lay_on_hands").unwrap().current(), 40);
-        assert_eq!(g.spellcasting.as_ref().unwrap().casters[0].prepared.len(), 9);
-        assert_eq!(loaded.character("npc.corvus").unwrap().hit_points.current, 0);
-        let text = report.supplemented.join("\n");
-        assert!(text.contains("Сэр Никис Стрэндж: лист по правилам 2024 года"), "{text}");
-        assert!(text.contains("Гюнтер"));
-
-        // Повторной миграции нет.
-        let again = round_trip(&loaded);
-        let report = session().load(again).unwrap();
-        assert!(report.supplemented.is_empty(), "{:?}", report.supplemented);
     }
 
     #[test]

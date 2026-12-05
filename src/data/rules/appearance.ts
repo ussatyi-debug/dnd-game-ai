@@ -55,12 +55,6 @@ export const SPECIES_TAGS: Record<string, string[]> = {
   tiefling: split("изогнутые рога, тонкий хвост с кисточкой, глаза без зрачков, красноватая кожа, лиловая кожа, запах серы, украшения на рогах, обломанный рог, хвост выдаёт эмоции"),
 };
 
-/** Все теги для вида (общие + свои). */
-export function tagsFor(species: string | null): string[] {
-  const common = Object.values(APPEARANCE_TAGS).flat();
-  return [...(species ? (SPECIES_TAGS[species] ?? []) : []), ...common];
-}
-
 /** Случайные 13 тегов (свои теги вида — чаще). */
 export function randomTags(species: string | null, count = 13, random: () => number = Math.random): string[] {
   const own = species ? (SPECIES_TAGS[species] ?? []) : [];

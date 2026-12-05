@@ -96,15 +96,6 @@ export const MUSICAL_INSTRUMENTS = [
   "Виола",
 ];
 
-export const OTHER_TOOLS = [
-  "Набор для маскировки",
-  "Набор для фальсификации",
-  "Набор травника",
-  "Навигационные инструменты",
-  "Набор отравителя",
-  "Воровские инструменты",
-];
-
 export const ALIGNMENTS = [
   "Законопослушный добрый",
   "Нейтральный добрый",
@@ -214,8 +205,6 @@ export const WEAPONS: WeaponData[] = [
   w("pistol", "Пистоль", "martial", true, "1d10", "колющий", ["боеприпасы", "перезарядка"], "vex", "30/90 фт"),
 ];
 
-export const WEAPON_BY_NAME = new Map(WEAPONS.map((x) => [x.name, x]));
-
 export const ARMOR: ArmorData[] = [
   { id: "padded", name: "Стёганый доспех", type: "light", ac: 11, dex: "all", stealthDisadvantage: true },
   { id: "leather", name: "Кожаный доспех", type: "light", ac: 11, dex: "all" },
@@ -233,8 +222,3 @@ export const ARMOR: ArmorData[] = [
 ];
 
 export const ARMOR_BY_NAME = new Map(ARMOR.map((x) => [x.name, x]));
-
-/** Атрибуция SRD 5.2.1 (обязательна при показе текстов SRD). */
-export const SRD52_ATTRIBUTION =
-  "Содержит материалы System Reference Document 5.2.1 © Wizards of the Coast LLC, лицензия CC-BY-4.0. " +
-  "Варианты Книги игрока 2024 года, которых нет в SRD, описаны своими словами.";

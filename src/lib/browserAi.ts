@@ -85,11 +85,6 @@ export function webAiSettings(): AiSettingsView {
   };
 }
 
-/** Ведёт ли мастера модель со своим ключом (а не Claude). */
-export function webAiActive(): boolean {
-  return !state.claude && Boolean(state.model) && Boolean(state.keys[state.provider]);
-}
-
 export function webAiUseClaude(): AiSettingsView {
   state = { ...state, claude: true };
   save();

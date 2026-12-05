@@ -31,8 +31,8 @@ pub const LUCKY_ID: &str = "feat.lucky";
 /// Версия формата сохранения (10 — листы «Дома Стрэндж» по правилам 2024 года, День 98).
 pub const SAVE_FORMAT_VERSION: u32 = 10;
 
-/// Самый старый формат, который загружается (сохранения 0.5.0).
-pub const MIN_SAVE_FORMAT: u32 = 3;
+/// Самый старый формат, который загружается (сохранения 0.9.14 / 0.10.0 — листы 2024 года).
+pub const MIN_SAVE_FORMAT: u32 = 10;
 
 /// Сколько последних записей журнала движка хранится (и передаётся мастеру).
 pub const ENGINE_LOG_LIMIT: usize = 12;
@@ -388,8 +388,6 @@ pub struct Session {
     pub(crate) combat: Option<crate::combat::Combat>,
     /// Ход — разговор вне игры (счётчик затихшего боя стоит).
     pub(crate) turn_out_of_game: bool,
-    /// Отчёты о счёте урона за ход — уходят мастеру.
-    pub(crate) combat_reports: Vec<String>,
     /// Опыт за противников последнего закрытого боя по бестиарию.
     pub(crate) combat_xp_hint: u32,
     /// Поручения спутников (0.10.2).
@@ -541,7 +539,6 @@ impl Session {
             dice_pool: DicePool::default(),
             combat: None,
             turn_out_of_game: false,
-            combat_reports: Vec::new(),
             combat_xp_hint: 0,
             tasks: Vec::new(),
             chat_archive: Vec::new(),

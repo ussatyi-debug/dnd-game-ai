@@ -1759,12 +1759,6 @@ function slotFeatIds(d: Draft): string[] {
     .filter((x): x is string => Boolean(x));
 }
 
-/** Краткая подпись героя: «Эльф · Волшебник 3». */
-export function heroSummary(d: Draft): string {
-  const r = resolve(d);
-  return [r.species?.name, r.cls ? `${r.cls.name} ${d.level}` : null].filter(Boolean).join(" · ");
-}
-
 /** Модификатор со знаком: +2 / −1. */
 export function signed(n: number): string {
   return n >= 0 ? `+${n}` : `−${Math.abs(n)}`;

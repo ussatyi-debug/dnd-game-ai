@@ -153,11 +153,6 @@ fn restore_slot(
 }
 
 #[tauri::command]
-fn engine_log(state: State<'_, SessionState>) -> Result<Vec<String>, String> {
-    Ok(lock(&state)?.engine_log().to_vec())
-}
-
-#[tauri::command]
 fn character_details(id: String, state: State<'_, SessionState>) -> Result<SheetDetails, String> {
     lock(&state)?.details(&id).map_err(|e| e.to_string())
 }
@@ -1307,7 +1302,6 @@ pub fn run() {
             cast_spell,
             change_slot,
             restore_slot,
-            engine_log,
             character_details,
             inventory,
             master_notes,

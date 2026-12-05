@@ -762,9 +762,6 @@ impl Session {
         if let Some(r) = &report {
             combat.push_log(r.clone());
         }
-        if let Some(r) = &report {
-            self.combat_reports.push(r.clone());
-        }
         report
     }
 
@@ -850,11 +847,6 @@ impl Session {
     /// Опыт за противников закрытого боя по бестиарию (подсказка мастеру; 0 — неизвестно).
     pub fn combat_xp_hint(&self) -> u32 {
         self.combat_xp_hint
-    }
-
-    /// Строки отчёта о счёте урона за ход (для мастера) — забирает их.
-    pub fn take_combat_reports(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.combat_reports)
     }
 
     /// Бюджет боя отряда в сцене по таблице 2024 года; `None` — в сцене никого.

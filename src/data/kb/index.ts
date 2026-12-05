@@ -27,10 +27,6 @@ export function setKbScope(next: "all" | "world"): void {
   scope = next;
 }
 
-export function kbScope(): "all" | "world" {
-  return scope;
-}
-
 /** Карточки, видимые в текущей кампании. */
 export function kbEntries(): KbEntry[] {
   return scope === "all" ? KB_ENTRIES : KB_ENTRIES.filter((e) => e.layer === "world" && !e.strangeOnly);

@@ -130,10 +130,6 @@ impl ResourcePool {
         Ok(gained)
     }
 
-    pub fn restore_full(&mut self) {
-        self.current = self.max;
-    }
-
     /// Применяет отдых. Возвращает `true`, если пул восстановился.
     pub fn apply_rest(&mut self, rest: RestKind) -> bool {
         if self.recovery == Recovery::OneOnShortRest && rest == RestKind::Short {
