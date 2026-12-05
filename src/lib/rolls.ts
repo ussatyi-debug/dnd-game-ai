@@ -41,7 +41,7 @@ export interface TrayRoll extends RollResult {
   id: number;
   time: string;
   /** Бросок движка за мастера: кто и что бросал, строка с итогом. */
-  master?: { who: string; what: string; line: string; outcome: string | null; hidden?: boolean };
+  master?: { who: string; what: string; line: string; outcome: string | null; hidden?: boolean; player?: boolean };
 }
 
 export type RollTone = "normal" | "crit" | "fumble";
@@ -49,6 +49,7 @@ export type RollTone = "normal" | "crit" | "fumble";
 /** Название броска: «d20», «3d6», «d20 — Везунчик». */
 export function rollTitle(roll: RollResult & { master?: TrayRoll["master"] }): string {
   if (roll.master?.hidden) return "🔒 Тайный бросок мастера";
+  if (roll.master?.player) return `Итог броска героя${roll.master.what ? ` — ${roll.master.what}` : ""}`;
   if (roll.master) return `Мастер · ${roll.master.who}${roll.master.what ? ` — ${roll.master.what}` : ""}`;
   const base = roll.values.length === 1 ? roll.die : `${roll.values.length}${roll.die}`;
   if (roll.luckyFrom !== undefined) return `${base} — Везунчик`;

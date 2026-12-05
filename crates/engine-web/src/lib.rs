@@ -113,6 +113,10 @@ pub enum Request {
     EngineLog,
     /// Бросок, объявленный мастером (очередь лотка).
     ExpectedRoll,
+    /// Полоса боя над чатом.
+    CombatStrip,
+    /// Итог броска игрока этого хода (лог лотка).
+    PlayerRoll,
     /// Настройка игры «Броски только через лоток».
     SetTrayOnly {
         on: bool,
@@ -405,6 +409,8 @@ fn dispatch(session: &mut Session, request: Request) -> Result<Value, String> {
         }
         Request::EngineLog => to_value(session.engine_log()),
         Request::ExpectedRoll => to_value(session.expected_roll()),
+        Request::CombatStrip => to_value(session.combat_strip()),
+        Request::PlayerRoll => to_value(dnd_master::player_roll_line(session)),
         Request::SetTrayOnly { on } => {
             session.set_tray_only(on);
             to_value(on)

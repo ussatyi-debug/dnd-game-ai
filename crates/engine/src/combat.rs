@@ -316,10 +316,66 @@ pub(crate) fn time_jump(before: Option<&str>, after: Option<&str>) -> bool {
     }
 }
 
+/// Участник боя для полосы боя над чатом: что видит игрок.
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StripFighter {
+    pub name: String,
+    pub side: Side,
+    /// Инициатива, если брошена.
+    pub initiative: Option<i64>,
+    /// Состояние словами: «цел / ранен / тяжело ранен / при смерти», «без сознания», «сбежал»…
+    pub state: String,
+}
+
+/// Состояние словами по хитам листа (член отряда).
+fn sheet_health(current: u32, max: u32) -> &'static str {
+    let (left, max) = (i64::from(current), i64::from(max.max(1)));
+    if left >= max {
+        "цел"
+    } else if left == 0 {
+        "без сознания"
+    } else if left * 4 <= max {
+        "при смерти"
+    } else if left * 2 <= max {
+        "тяжело ранен"
+    } else {
+        "ранен"
+    }
+}
+
 impl Session {
     /// Текущий бой.
     pub fn combat(&self) -> Option<&Combat> {
         self.combat.as_ref()
+    }
+
+    /// Полоса боя: участники по инициативе (без броска — в конце), состояние словами.
+    pub fn combat_strip(&self) -> Option<Vec<StripFighter>> {
+        let combat = self.combat.as_ref()?;
+        let same = |a: &str, b: &str| a.trim().to_lowercase() == b.trim().to_lowercase();
+        let mut out: Vec<StripFighter> = combat
+            .fighters
+            .iter()
+            .map(|f| {
+                let initiative = self.initiative_of(&f.name).or_else(|| {
+                    self.initiative
+                        .iter()
+                        .find(|(n, _)| !f.party_id.is_empty() && same(n, &f.party_id))
+                        .map(|(_, v)| *v)
+                });
+                let member = (f.side == Side::Party && f.status == FighterStatus::Active)
+                    .then(|| self.party.iter().find(|c| c.id == f.party_id))
+                    .flatten();
+                let state = match member {
+                    Some(c) => sheet_health(c.hit_points.current, c.hit_points.max),
+                    None => f.health_word(),
+                };
+                StripFighter { name: f.name.clone(), side: f.side, initiative, state: state.into() }
+            })
+            .collect();
+        out.sort_by_key(|f| std::cmp::Reverse(f.initiative.unwrap_or(i64::MIN)));
+        Some(out)
     }
 
     /// Идёт бой (в том числе черновой).
@@ -1111,5 +1167,17 @@ mod tests {
         assert_eq!(one.difficulty(60), "средняя");
         assert_eq!(one.difficulty(100), "высокая");
         assert!(one.difficulty(101).starts_with("выше"));
+    }
+
+    #[test]
+    fn combat_strip_orders_by_initiative() {
+        let mut s = session();
+        assert!(s.combat_strip().is_none());
+        s.start_combat(vec![foe("Бандит", 10)], false, &[]).unwrap();
+        s.note_initiative("Бандит", 15);
+        let strip = s.combat_strip().unwrap();
+        assert_eq!(strip[0].name, "Бандит");
+        assert_eq!(strip[0].initiative, Some(15));
+        assert_eq!(strip[0].state, "цел");
     }
 }

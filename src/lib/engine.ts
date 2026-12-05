@@ -226,6 +226,25 @@ export function rollDice(count: number, sides: number): Promise<ExprRoll> {
   return call<ExprRoll>("roll_expression", { expression: `${count}d${sides}`, critical: false });
 }
 
+/** Участник боя для полосы над чатом. */
+export interface StripFighter {
+  name: string;
+  side: "party" | "foe" | "ally";
+  initiative: number | null;
+  /** Состояние словами: «цел», «ранен», «тяжело ранен», «при смерти», «без сознания»… */
+  state: string;
+}
+
+/** Итог броска игрока этого хода (движок посчитал по листу); `null` — броска не было. */
+export function playerRoll(): Promise<string | null> {
+  return call<string | null>("player_roll");
+}
+
+/** Полоса боя: участники по инициативе; `null` — боя нет. */
+export function combatStrip(): Promise<StripFighter[] | null> {
+  return call<StripFighter[] | null>("combat_strip");
+}
+
 /** Бросок, объявленный мастером (`expect_roll`). */
 export interface ExpectedRoll {
   what: string;

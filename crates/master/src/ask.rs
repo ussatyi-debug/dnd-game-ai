@@ -488,6 +488,22 @@ pub fn roll_line(roll: &PlayerRoll) -> String {
     )
 }
 
+/// Итог броска игрока этого хода для лога лотка: «Внимательность: 14 +7 = 21».
+pub fn player_roll_line(session: &Session) -> Option<String> {
+    let roll = session.turn_ask().roll.as_ref()?;
+    let mode = if roll.mode.is_empty() { String::new() } else { format!(" ({})", roll.mode) };
+    let list = |v: &[i32]| v.iter().map(i32::to_string).collect::<Vec<_>>().join(", ");
+    let body = if roll.given_total {
+        format!("итог {} (назван игроком)", roll.total())
+    } else if !roll.each.is_empty() {
+        format!("итоги {} (модификатор {:+})", list(&roll.totals()), roll.modifier)
+    } else {
+        let dice = roll.dice.iter().map(i32::to_string).collect::<Vec<_>>().join(" + ");
+        format!("{dice} {:+} = {}", roll.modifier, roll.total())
+    };
+    Some(format!("{}{mode}: {body}", roll.label))
+}
+
 /// Путь B: один навык или спасбросок рядом с «голым» числом. Что бросал игрок.
 fn pair_what(toks: &[Token], bare: &[usize]) -> Option<String> {
     let mut found: Vec<(String, usize, usize)> = Vec::new();
@@ -1005,6 +1021,10 @@ mod tests {
         assert!(ask.roll.is_none());
         assert!(text.starts_with("[ЧИСЛА НЕ ИЗ ЛОТКА: 19"), "{text}");
         assert_eq!(read(&s, "d20: 15").roll.unwrap().total(), 15 + p);
+        let (ask, _) = prepare(&s, "d20: 15");
+        s.set_turn_ask(ask);
+        let line = player_roll_line(&s).unwrap();
+        assert!(line.starts_with("Внимательность: 15 "), "{line}");
         s.set_tray_only(false);
     }
 

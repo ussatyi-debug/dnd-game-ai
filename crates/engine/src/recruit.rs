@@ -11,6 +11,7 @@
 use crate::character::CharacterKind;
 use crate::creation::{build_hero, HeroSpec};
 use crate::error::EngineError;
+use crate::knowledge::NoteLayer;
 use crate::session::Session;
 
 /// Больше спутников в отряде не бывает.
@@ -164,6 +165,10 @@ impl Session {
             if let Some(r) = request {
                 self.dismiss_recruit(r);
             }
+            // Игрок видит нового спутника и в своей базе знаний (запись слоя «Игрок»).
+            let (day, place) = (self.scene.day, self.scene.location.clone());
+            let text = format!("{name} вступает в отряд. День {day}, {place}.");
+            let _ = self.add_note(NoteLayer::Player, &format!("Отряд: {name}"), &text);
             // Состав отряда изменился — у мастера новая сцена; появление спутника он опишет сам.
             let line = format!(
                 "В отряд вступил(а) {name} — опиши появление спутника в новой сцене, опираясь на предыдущую."
@@ -242,6 +247,10 @@ pub(crate) mod tests {
         assert_eq!(id, "npc.eda");
         assert_eq!(s.character("npc.eda").unwrap().kind, CharacterKind::Companion);
         assert_eq!(s.campaign().unwrap().heroes.len(), 2, "спутник сохраняется с кампанией");
+        assert!(
+            s.notes().iter().any(|n| n.layer == NoteLayer::Player && n.title.starts_with("Отряд:")),
+            "запись о спутнике в слое игрока"
+        );
         // Тот же ID — новый спутник получает другой.
         assert_eq!(s.add_member(companion(3), None).unwrap(), "npc.eda_2");
         for _ in 0..3 {

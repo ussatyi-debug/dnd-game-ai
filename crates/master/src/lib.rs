@@ -18,6 +18,7 @@ mod rolls;
 mod scene;
 mod timeline;
 
+pub use ask::player_roll_line;
 pub use directives::{
     apply_directives, apply_repair, narration_parts, out_of_game_reply, repair_request, scene_now,
     strip_directives, MasterAction, MasterTurn,

@@ -6,6 +6,7 @@ import ChatPanel, { LIVE_ID, type ChatMessage, type MasterMode } from "./compone
 import DiceDrawer from "./components/DiceDrawer";
 import KnowledgeBase from "./components/KnowledgeBase";
 import GoalsStrip from "./components/GoalsStrip";
+import CombatStrip from "./components/CombatStrip";
 import LevelUpWindow from "./components/LevelUpWindow";
 import LoadWindow, { parseSave, type ParsedSave } from "./components/LoadWindow";
 import MiniPlayer from "./components/MiniPlayer";
@@ -56,6 +57,9 @@ import {
   undoMasterTurn,
   errorText,
   expectedRoll,
+  combatStrip,
+  playerRoll,
+  type StripFighter,
   isAiAvailable,
   isEngineAvailable,
   isWebBuild,
@@ -251,6 +255,7 @@ export default function App() {
   const [openWindow, setOpenWindow] = useState<Overlay>(null);
   const [diceOpen, setDiceOpen] = useState(false);
   const [rollQueueItems, setRollQueueItems] = useState<QueueItem[]>([]);
+  const [combat, setCombat] = useState<StripFighter[] | null>(null);
   const expectedKey = useRef("");
 
   const [party, setParty] = useState<PartyView | null>(null);
@@ -370,6 +375,9 @@ export default function App() {
     setPlayerSheet(nextPlayer);
     setUndo(nextUndo);
     setProposals(nextProposals);
+    combatStrip()
+      .then(setCombat)
+      .catch(() => setCombat(null));
     Promise.all([masterNotes(), customCards()])
       .then(([n, c]) => setKbFresh(kbFreshCount(n, c)))
       .catch(() => undefined);
@@ -471,6 +479,25 @@ export default function App() {
       master: { who: r.who, what: r.what, line: r.line, outcome: r.outcome, hidden: r.hidden },
     }));
     setRolls((prev) => [...entries.reverse(), ...prev].slice(0, MAX_ROLLS));
+  }, []);
+
+  /** Итог броска игрока, который посчитал движок по листу, — в лог лотка. */
+  const logPlayerRoll = useCallback(() => {
+    playerRoll()
+      .then((line) => {
+        if (!line) return;
+        const at = line.indexOf(": ");
+        const entry: TrayRoll = {
+          id: nextId.current++,
+          time: now(),
+          die: "d20",
+          values: [],
+          total: 0,
+          master: { who: "", what: at > 0 ? line.slice(0, at) : "", line, outcome: null, player: true },
+        };
+        setRolls((prev) => [entry, ...prev].slice(0, MAX_ROLLS));
+      })
+      .catch(() => undefined);
   }, []);
 
   /** Итоги хода мастера — в журнал разбора, под ответом — только краткая сводка. */
@@ -715,6 +742,7 @@ export default function App() {
           blocksLine(reply),
         );
         logMasterRolls(reply.rolls);
+        logPlayerRoll();
         recordTurn(message.id, { ...reply, model: `${reply.model} · ${size}` });
         // Экономия: мастер пометил ход как разговор без изменений — второй запрос не нужен.
         if (!reply.pending_update || (reply.no_changes && skipEmptyUpdate())) {
@@ -928,6 +956,7 @@ export default function App() {
           finish(turn.text);
           warnBrokenTail();
           logMasterRolls(rolled);
+          logPlayerRoll();
           recordTurn(reply.id, { ...turn, rolls: rolled, raw, model: `${tierName} · ${size}` });
           afterMasterTurn();
           return;
@@ -1029,7 +1058,16 @@ export default function App() {
     aiSelectModel(ai.provider, model)
       .then((settings) => {
         setAi(settings);
-        addMessage("system", `Мастера ведёт модель ${model}. Контекст сцены сохранён.`);
+        // Кэш запроса у каждой модели свой: первый ход новой модели пишет его заново.
+        const cached = ["anthropic", "openai", "gemini"].includes(settings.provider);
+        addMessage(
+          "system",
+          `Мастера ведёт модель ${model}. Контекст сцены сохранён.${
+            cached && messages.length > 2
+              ? " Первый ход новой модели дороже обычного: кэш запроса пишется заново (у Claude — около +40 тыс. токенов)."
+              : ""
+          }`,
+        );
       })
       .catch((e: unknown) => addMessage("system", errorText(e)));
   }
@@ -1470,6 +1508,11 @@ export default function App() {
               setOpenWindow("knowledge");
             }}
           />
+          {combat && combat.length > 0 && (
+            <div className="mb-2">
+              <CombatStrip fighters={combat} />
+            </div>
+          )}
           <ChatPanel
             masterReady={masterReady}
             messages={messages}

@@ -871,9 +871,25 @@ fn ai_select_model(
     Ok(settings.view())
 }
 
+/// Полоса боя над чатом: участники по инициативе и состояние словами; `None` — боя нет.
+#[tauri::command]
+fn combat_strip(
+    state: State<'_, SessionState>,
+) -> Result<Option<Vec<dnd_engine::StripFighter>>, String> {
+    Ok(lock(&state)?.combat_strip())
+}
+
+/// Итог броска игрока этого хода — для лога лотка.
+#[tauri::command]
+fn player_roll(state: State<'_, SessionState>) -> Result<Option<String>, String> {
+    Ok(dnd_master::player_roll_line(&lock(&state)?))
+}
+
 /// Бросок, объявленный мастером (`expect_roll`): лоток ставит его в очередь.
 #[tauri::command]
-fn expected_roll(state: State<'_, SessionState>) -> Result<Option<dnd_engine::ExpectedRoll>, String> {
+fn expected_roll(
+    state: State<'_, SessionState>,
+) -> Result<Option<dnd_engine::ExpectedRoll>, String> {
     Ok(lock(&state)?.expected_roll().cloned())
 }
 
@@ -1361,6 +1377,8 @@ pub fn run() {
             ai_set_claude_effort,
             set_tray_only,
             expected_roll,
+            combat_strip,
+            player_roll,
             ai_list_models,
             ai_chat,
             ai_update,
