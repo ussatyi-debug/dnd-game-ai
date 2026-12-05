@@ -871,6 +871,12 @@ fn ai_select_model(
     Ok(settings.view())
 }
 
+/// Бросок, объявленный мастером (`expect_roll`): лоток ставит его в очередь.
+#[tauri::command]
+fn expected_roll(state: State<'_, SessionState>) -> Result<Option<dnd_engine::ExpectedRoll>, String> {
+    Ok(lock(&state)?.expected_roll().cloned())
+}
+
 /// Настройка игры «Броски только через лоток»: число, набранное рукой, — не бросок.
 #[tauri::command]
 fn set_tray_only(on: bool, state: State<'_, SessionState>) -> Result<(), String> {
@@ -1354,6 +1360,7 @@ pub fn run() {
             ai_select_update_model,
             ai_set_claude_effort,
             set_tray_only,
+            expected_roll,
             ai_list_models,
             ai_chat,
             ai_update,

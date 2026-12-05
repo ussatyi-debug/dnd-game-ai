@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { readySignal } from "./lib/gamePrefs";
-import { xpLines } from "./lib/rolls";
+import { rollQueue, xpLines, type QueueItem } from "./lib/rolls";
 import CharacterSheetPanel from "./components/CharacterSheetPanel";
 import ChatPanel, { LIVE_ID, type ChatMessage, type MasterMode } from "./components/ChatPanel";
 import DiceDrawer from "./components/DiceDrawer";
@@ -55,6 +55,7 @@ import {
   type SheetProposal,
   undoMasterTurn,
   errorText,
+  expectedRoll,
   isAiAvailable,
   isEngineAvailable,
   isWebBuild,
@@ -249,6 +250,8 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("dialog");
   const [openWindow, setOpenWindow] = useState<Overlay>(null);
   const [diceOpen, setDiceOpen] = useState(false);
+  const [rollQueueItems, setRollQueueItems] = useState<QueueItem[]>([]);
+  const expectedKey = useRef("");
 
   const [party, setParty] = useState<PartyView | null>(null);
   const [campaignId, setCampaignId] = useState<string>(initialCampaign);
@@ -342,6 +345,15 @@ export default function App() {
   const ttsError = useCallback((text: string) => addMessage("system", text), [addMessage]);
 
   const afterMasterTurn = useCallback(() => {
+    // Мастер объявил бросок — лоток набирает кубы (очередь), кнопка кубов отмечена.
+    expectedRoll()
+      .then((e) => {
+        const key = e ? JSON.stringify(e) : "";
+        if (key === expectedKey.current) return;
+        expectedKey.current = key;
+        setRollQueueItems(e ? rollQueue(e) : []);
+      })
+      .catch(() => undefined);
     setSinceAutosave((n) => {
       const next = (n ?? 0) + 1;
       if (next >= AUTOSAVE_EVERY) autosave();
@@ -1544,10 +1556,13 @@ export default function App() {
             hideKeyboard();
             setDiceOpen(true);
           }}
-          className="border-l border-edge px-4 text-lg text-gold"
-          aria-label="Открыть кубы"
+          className="relative border-l border-edge px-4 text-lg text-gold"
+          aria-label={rollQueueItems.length > 0 ? "Открыть кубы — мастер просит бросок" : "Открыть кубы"}
         >
           🎲
+          {rollQueueItems.length > 0 && (
+            <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-gold" title="Мастер просит бросок" />
+          )}
         </button>
       </nav>
 
@@ -1561,6 +1576,8 @@ export default function App() {
         onLuckyChange={updateLucky}
         onClearLog={() => setRolls([])}
         onSendToChat={sendToChat}
+        queue={rollQueueItems}
+        onQueueDone={() => setRollQueueItems([])}
       />
 
       {openWindow === "knowledge" && (

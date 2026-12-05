@@ -1,7 +1,7 @@
 // Броски лотка и их текстовое представление: для лога и для копирования мастеру.
 //
 // По механике кампании игрок сообщает мастеру только результат на кубах, без модификаторов:
-// «16», «12 - везунчик», «3d6: 4 + 2 + 6 = 12».
+// «d20: 16», «2d20: 12 и 17 - везунчик», «3d6: 4 + 2 + 6 = 12».
 
 export type DieId = "d4" | "d6" | "d8" | "d10" | "d12" | "d20" | "d100";
 
@@ -12,7 +12,7 @@ export const DICE: { id: DieId; sides: number; maxCount: number }[] = [
   { id: "d10", sides: 10, maxCount: 10 },
   { id: "d12", sides: 12, maxCount: 10 },
   { id: "d20", sides: 20, maxCount: 10 },
-  { id: "d100", sides: 100, maxCount: 5 },
+  { id: "d100", sides: 100, maxCount: 10 },
 ];
 
 /** Результат броска лотка. */
@@ -124,4 +124,39 @@ export function xpLines(actions: { ok: boolean; summary: string }[]): string {
     if (m[3]) out.push(`✦ Повышение уровня: ${m[3]} — на длительном отдыхе`);
   }
   return out.join("\n");
+}
+
+/** Группа кубов в очереди лотка: что бросить по просьбе мастера. */
+export interface QueueItem {
+  label: string;
+  die: DieId;
+  count: number;
+}
+
+/**
+ * Очередь лотка по броску, объявленному мастером: группы кубов по порядку («атака: 3 × d20»,
+ * «урон: 10d6»); количество — с учётом числа бросков (лучи) и пары d20 при преимуществе или
+ * помехе. Больше 10 кубов одного вида — несколько заходов по 10.
+ */
+export function rollQueue(e: { what: string; dice: string; mode: string; count: number }): QueueItem[] {
+  const times = Math.max(1, e.count);
+  const pair = e.mode === "advantage" || e.mode === "disadvantage";
+  const groups = [...(e.dice.trim() || "d20").matchAll(/(\d*)\s*[dдк](\d+)/gi)].map((m) => ({
+    count: Number(m[1] || 1),
+    sides: Number(m[2]),
+  }));
+  const out: QueueItem[] = [];
+  for (const g of groups) {
+    const die = DICE.find((d) => d.sides === g.sides);
+    if (!die) continue;
+    let total = g.count * times * (pair && g.sides === 20 ? 2 : 1);
+    const parts = Math.ceil(total / die.maxCount);
+    for (let k = 0; total > 0; k++) {
+      const count = Math.min(die.maxCount, total);
+      total -= count;
+      const part = parts > 1 ? ` (заход ${k + 1} из ${parts})` : "";
+      out.push({ label: `${e.what.trim() || "Бросок"} — ${count} × ${die.id}${part}`, die: die.id, count });
+    }
+  }
+  return out;
 }

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { splitPercentile, valuesShowing, type DieKind } from "../dice/geometry";
 import { DiceScene } from "../dice/scene";
+import { restingLayout } from "../dice/resting";
 import { simulateThrow } from "../dice/simulate";
 import { errorText, luckyReroll, rollDice, type ResourcePool } from "../lib/engine";
-import { DICE, rollCopyText, rollDetail, rollTitle, type DieId, type RollResult } from "../lib/rolls";
+import { DICE, rollCopyText, rollDetail, rollTitle, type DieId, type QueueItem, type RollResult } from "../lib/rolls";
 import CopyButton from "./CopyButton";
 
 interface DiceTrayProps {
@@ -13,6 +14,10 @@ interface DiceTrayProps {
   onRoll: (roll: RollResult) => void;
   onLuckyChange: (pool: ResourcePool) => void;
   onSendToChat: (text: string) => void;
+  /** Очередь бросков, объявленных мастером: группы кубов по порядку. */
+  queue: QueueItem[];
+  /** Очередь брошена или убрана. */
+  onQueueDone: () => void;
 }
 
 interface Throw {
@@ -34,7 +39,7 @@ function throwsFor(die: DieId, values: number[]): Throw[] {
   return values.map((value) => ({ kind: die, value }));
 }
 
-export default function DiceTray({ enabled, lucky, onRoll, onLuckyChange, onSendToChat }: DiceTrayProps) {
+export default function DiceTray({ enabled, lucky, onRoll, onLuckyChange, onSendToChat, queue, onQueueDone }: DiceTrayProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<DiceScene | null>(null);
   const [die, setDie] = useState<DieId>("d20");
@@ -43,6 +48,19 @@ export default function DiceTray({ enabled, lucky, onRoll, onLuckyChange, onSend
   const [last, setLast] = useState<RollResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sceneError, setSceneError] = useState<string | null>(null);
+
+  /** Номер текущей группы очереди; за концом очереди — лоток свободен. */
+  const [step, setStep] = useState(0);
+  const current = queue[step];
+  // Новая очередь от мастера: лоток набирает первую группу.
+  useEffect(() => {
+    setStep(0);
+    const first = queue[0];
+    if (first) {
+      setDie(first.die);
+      setCount(first.count);
+    }
+  }, [queue]);
 
   const maxCount = DICE.find((d) => d.id === die)?.maxCount ?? 10;
   const sides = DICE.find((d) => d.id === die)?.sides ?? 20;
@@ -64,6 +82,28 @@ export default function DiceTray({ enabled, lucky, onRoll, onLuckyChange, onSend
   useEffect(() => {
     setCount((c) => Math.min(c, maxCount));
   }, [maxCount]);
+
+  // Набранные кубы лежат в лотке до броска: пирамидка, сверху — наибольшее значение.
+  useEffect(() => {
+    if (rolling) return;
+    const scene = sceneRef.current;
+    if (!scene) return;
+    const kinds: DieKind[] =
+      die === "d100" ? Array.from({ length: count }, () => ["d10_tens", "d10"] as DieKind[]).flat() : Array(count).fill(die);
+    scene.showResting(restingLayout(kinds, scene.getBounds()));
+    // После броска кубы лежат как упали — раскладка возвращается при смене набора.
+  }, [die, count]);
+
+  /** Брошена группа очереди — набирается следующая. */
+  function nextInQueue() {
+    if (!current) return;
+    const next = queue[step + 1];
+    setStep(step + 1);
+    if (next) {
+      setDie(next.die);
+      setCount(next.count);
+    } else onQueueDone();
+  }
 
   async function animate(throws: Throw[]) {
     const scene = sceneRef.current;
@@ -88,6 +128,7 @@ export default function DiceTray({ enabled, lucky, onRoll, onLuckyChange, onSend
       const entry = { die, values, total: result.total };
       setLast(entry);
       onRoll(entry);
+      if (current && current.die === die && current.count === count) nextInQueue();
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -198,6 +239,18 @@ export default function DiceTray({ enabled, lucky, onRoll, onLuckyChange, onSend
       </div>
 
       {error && <p className="border-t border-edge px-3 py-2 text-sm text-fumble">{error}</p>}
+
+      {current && (
+        <div className="flex items-center justify-between gap-2 border-t border-gold/40 bg-gold/5 px-3 py-1.5 text-xs">
+          <span className="min-w-0 truncate text-gold" title={current.label}>
+            🎲 Мастер просит: {current.label}
+            {queue.length > 1 ? ` · ${step + 1} из ${queue.length}` : ""}
+          </span>
+          <button type="button" onClick={onQueueDone} className="shrink-0 text-muted hover:text-parchment">
+            Убрать
+          </button>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-2 border-t border-edge p-2">
         <div className="flex items-center rounded-md border border-edge" aria-label="Количество кубов">

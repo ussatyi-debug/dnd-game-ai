@@ -120,3 +120,28 @@ for (let v = 1; v <= 100; v++) {
 }
 
 console.log("Геометрия кубов: все проверки пройдены");
+
+// Раскладка до броска: 1–10 кубов каждого вида, сверху — наибольшее значение, кубы не налезают.
+{
+  const { restingLayout } = await import("../src/dice/resting.ts");
+  const bounds = { halfWidth: 5.9, halfDepth: 4.6 };
+  for (const kind of ["d4", "d6", "d8", "d10", "d12", "d20", "d100"] as const) {
+    for (let n = 1; n <= 10; n++) {
+      const kinds: DieKind[] = kind === "d100" ? Array.from({ length: n }, () => ["d10_tens", "d10"] as DieKind[]).flat() : Array(n).fill(kind);
+      const dice = restingLayout(kinds, bounds);
+      assert.equal(dice.length, kinds.length, `${n}×${kind}`);
+      for (const d of dice) {
+        const top = d.values[upIndex(d.shape, d.quaternion)];
+        assert.equal(top, d.shape.kind === "d10" || d.shape.kind === "d10_tens" ? 10 : d.shape.sides, `${n}×${kind}: верх`);
+        assert.ok(Math.abs(d.position[0]) < bounds.halfWidth && Math.abs(d.position[2]) < bounds.halfDepth, `${n}×${kind}: в лотке`);
+      }
+      for (let i = 0; i < dice.length; i++)
+        for (let j = i + 1; j < dice.length; j++) {
+          const a = dice[i]!.position;
+          const b = dice[j]!.position;
+          assert.ok(Math.hypot(a[0] - b[0], a[2] - b[2]) > 1.2, `${n}×${kind}: кубы ${i} и ${j} налезают`);
+        }
+    }
+  }
+  console.log("раскладка до броска: ok");
+}

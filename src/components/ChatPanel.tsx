@@ -194,7 +194,6 @@ export default function ChatPanel({
     if (lastMaster) ttsPlayer.finishLive(LIVE_ID, lastMaster.id, `Мастер · ${lastMaster.time}`, lastMaster.text);
     else ttsPlayer.stop();
     // Ответ пришёл (thinking снят) — один раз на ход.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [thinking]);
   const lastId = messages.at(-1)?.id;
   const lastAuthor = messages.at(-1)?.author;

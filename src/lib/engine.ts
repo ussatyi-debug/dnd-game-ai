@@ -226,6 +226,22 @@ export function rollDice(count: number, sides: number): Promise<ExprRoll> {
   return call<ExprRoll>("roll_expression", { expression: `${count}d${sides}`, critical: false });
 }
 
+/** Бросок, объявленный мастером (`expect_roll`). */
+export interface ExpectedRoll {
+  what: string;
+  /** Кубы без модификатора («2d6», «d4»); пусто — d20. */
+  dice: string;
+  /** "advantage", "disadvantage" или пусто. */
+  mode: string;
+  /** Сколько бросков за раз (лучи, мультиатака); 0 и 1 — один. */
+  count: number;
+  level: number;
+}
+
+export function expectedRoll(): Promise<ExpectedRoll | null> {
+  return call<ExpectedRoll | null>("expected_roll");
+}
+
 /** Настройка игры «Броски только через лоток» — для разбора заявки движком. */
 export function setTrayOnly(on: boolean): Promise<void> {
   return call<void>("set_tray_only", { on });

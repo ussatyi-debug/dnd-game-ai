@@ -111,6 +111,8 @@ pub enum Request {
         slot: SlotRef,
     },
     EngineLog,
+    /// Бросок, объявленный мастером (очередь лотка).
+    ExpectedRoll,
     /// Настройка игры «Броски только через лоток».
     SetTrayOnly {
         on: bool,
@@ -402,6 +404,7 @@ fn dispatch(session: &mut Session, request: Request) -> Result<Value, String> {
             to_value(session.restore_slot_with(&id, &item_id, slot).map_err(|e| e.to_string())?)
         }
         Request::EngineLog => to_value(session.engine_log()),
+        Request::ExpectedRoll => to_value(session.expected_roll()),
         Request::SetTrayOnly { on } => {
             session.set_tray_only(on);
             to_value(on)

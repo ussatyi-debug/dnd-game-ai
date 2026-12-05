@@ -1,5 +1,5 @@
 import type { ResourcePool } from "../lib/engine";
-import type { RollResult, TrayRoll } from "../lib/rolls";
+import type { QueueItem, RollResult, TrayRoll } from "../lib/rolls";
 import DiceTray from "./DiceTray";
 import RollLog from "./RollLog";
 
@@ -13,11 +13,15 @@ interface DiceDrawerProps {
   onLuckyChange: (pool: ResourcePool) => void;
   onClearLog: () => void;
   onSendToChat: (text: string) => void;
+  /** Очередь бросков, объявленных мастером. */
+  queue: QueueItem[];
+  onQueueDone: () => void;
 }
 
 /**
  * Выдвижная панель кубов: лоток и лог бросков. Открывается только кнопкой — игрок может
- * бросать и физические кубы, поэтому никакой автоматики. Панель остаётся смонтированной,
+ * бросать и физические кубы, поэтому никакой автоматики. Бросок, объявленный мастером, лоток
+ * набирает сам (очередь), а кнопка кубов отмечена точкой. Панель остаётся смонтированной,
  * чтобы 3D-сцена и лог не сбрасывались при закрытии.
  */
 export default function DiceDrawer({
@@ -30,6 +34,8 @@ export default function DiceDrawer({
   onLuckyChange,
   onClearLog,
   onSendToChat,
+  queue,
+  onQueueDone,
 }: DiceDrawerProps) {
   return (
     <>
@@ -65,6 +71,8 @@ export default function DiceDrawer({
               onRoll={onRoll}
               onLuckyChange={onLuckyChange}
               onSendToChat={onSendToChat}
+              queue={queue}
+              onQueueDone={onQueueDone}
             />
           </div>
           <div className="flex min-h-0 flex-col">

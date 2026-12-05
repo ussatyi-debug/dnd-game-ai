@@ -1,5 +1,6 @@
 // 3D-сцена лотка (three.js): стол, бортики, кубы с подписями граней и проигрывание броска.
 
+import type { RestingDie } from "./resting";
 import * as THREE from "three";
 import {
   cross,
@@ -141,6 +142,20 @@ export class DiceScene {
       };
       this.animation = requestAnimationFrame(tick);
     });
+  }
+
+  /** Кубы лежат в лотке до броска (раскладка `restingLayout`). */
+  showResting(dice: RestingDie[]): void {
+    if (this.disposed) return;
+    cancelAnimationFrame(this.animation);
+    this.clearDice();
+    for (const die of dice) {
+      const mesh = buildDieMesh(die.shape, die.values);
+      mesh.position.set(die.position[0], die.position[1], die.position[2]);
+      mesh.quaternion.set(die.quaternion[0], die.quaternion[1], die.quaternion[2], die.quaternion[3]);
+      this.dice.add(mesh);
+    }
+    this.render();
   }
 
   dispose(): void {
