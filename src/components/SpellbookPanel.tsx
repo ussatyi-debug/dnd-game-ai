@@ -5,7 +5,6 @@ import {
   errorText,
   preparationOptions,
   restoreSlot,
-  type CastOutcome,
   type CasterView,
   type RestorerView,
   type SlotView,
@@ -357,10 +356,6 @@ export default function SpellbookPanel({ book, onChanged, onNote }: SpellbookPan
           spellId={openSpell}
           book={book}
           onClose={() => setOpenSpell(null)}
-          onCast={(outcome: CastOutcome) => {
-            onNote(outcome.summary);
-            onChanged();
-          }}
           onChanged={(summary) => {
             onNote(summary);
             onChanged();

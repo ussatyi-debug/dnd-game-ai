@@ -6,7 +6,6 @@ import ChatPanel, { LIVE_ID, type ChatMessage, type MasterMode } from "./compone
 import DiceDrawer from "./components/DiceDrawer";
 import KnowledgeBase from "./components/KnowledgeBase";
 import GoalsStrip from "./components/GoalsStrip";
-import CombatStrip from "./components/CombatStrip";
 import LevelUpWindow from "./components/LevelUpWindow";
 import LoadWindow, { parseSave, type ParsedSave } from "./components/LoadWindow";
 import MiniPlayer from "./components/MiniPlayer";
@@ -57,9 +56,7 @@ import {
   undoMasterTurn,
   errorText,
   expectedRoll,
-  combatStrip,
   playerRoll,
-  type StripFighter,
   isAiAvailable,
   isEngineAvailable,
   isWebBuild,
@@ -255,7 +252,6 @@ export default function App() {
   const [openWindow, setOpenWindow] = useState<Overlay>(null);
   const [diceOpen, setDiceOpen] = useState(false);
   const [rollQueueItems, setRollQueueItems] = useState<QueueItem[]>([]);
-  const [combat, setCombat] = useState<StripFighter[] | null>(null);
   const expectedKey = useRef("");
 
   const [party, setParty] = useState<PartyView | null>(null);
@@ -375,9 +371,6 @@ export default function App() {
     setPlayerSheet(nextPlayer);
     setUndo(nextUndo);
     setProposals(nextProposals);
-    combatStrip()
-      .then(setCombat)
-      .catch(() => setCombat(null));
     Promise.all([masterNotes(), customCards()])
       .then(([n, c]) => setKbFresh(kbFreshCount(n, c)))
       .catch(() => undefined);
@@ -1508,11 +1501,6 @@ export default function App() {
               setOpenWindow("knowledge");
             }}
           />
-          {combat && combat.length > 0 && (
-            <div className="mb-2">
-              <CombatStrip fighters={combat} />
-            </div>
-          )}
           <ChatPanel
             masterReady={masterReady}
             messages={messages}

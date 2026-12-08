@@ -226,23 +226,9 @@ export function rollDice(count: number, sides: number): Promise<ExprRoll> {
   return call<ExprRoll>("roll_expression", { expression: `${count}d${sides}`, critical: false });
 }
 
-/** Участник боя для полосы над чатом. */
-export interface StripFighter {
-  name: string;
-  side: "party" | "foe" | "ally";
-  initiative: number | null;
-  /** Состояние словами: «цел», «ранен», «тяжело ранен», «при смерти», «без сознания»… */
-  state: string;
-}
-
 /** Итог броска игрока этого хода (движок посчитал по листу); `null` — броска не было. */
 export function playerRoll(): Promise<string | null> {
   return call<string | null>("player_roll");
-}
-
-/** Полоса боя: участники по инициативе; `null` — боя нет. */
-export function combatStrip(): Promise<StripFighter[] | null> {
-  return call<StripFighter[] | null>("combat_strip");
 }
 
 /** Бросок, объявленный мастером (`expect_roll`). */
@@ -355,7 +341,6 @@ export function takeRest(kind: RestKind): Promise<RestResult> {
 export type SpellClass = "bard" | "cleric" | "druid" | "paladin" | "ranger" | "sorcerer" | "warlock" | "wizard";
 export type Preparation = "known" | "prepared" | "spellbook";
 export type Progression = "full" | "half" | "half_2024" | "third" | "pact" | "innate";
-export type CastMethod = "cantrip" | "slot" | "pact" | "ritual" | "granted" | "scroll";
 export type SlotRef = "pact" | { level: number };
 
 export interface SpellEntry {
@@ -432,23 +417,6 @@ export interface SpellbookView {
   granted: GrantedView[];
   scrolls: ScrollView[];
   restorers: RestorerView[];
-}
-
-export interface CastOutcome {
-  character_id: string;
-  character_name: string;
-  spell_id: string;
-  spell_name: string;
-  spell_level: number;
-  cast_level: number;
-  method: CastMethod;
-  spent: ResourcePool | null;
-  scrolls_left: number | null;
-  check_dc: number | null;
-  concentration: boolean;
-  save_dc: number | null;
-  attack_bonus: number | null;
-  summary: string;
 }
 
 export interface SlotRestoreOutcome {
@@ -560,14 +528,6 @@ export function prepareSpells(id: string, casterId: string, spells: string[]): P
   return call<SpellbookView>("prepare_spells", { id, casterId, spells });
 }
 
-export function castSpell(
-  id: string,
-  spellId: string,
-  method: CastMethod | null,
-  slotLevel: number | null,
-): Promise<CastOutcome> {
-  return call<CastOutcome>("cast_spell", { id, spellId, method, slotLevel });
-}
 
 /** Ручная трата (`spend = true`) или возврат ячейки. */
 export function changeSlot(id: string, slot: SlotRef, spend: boolean): Promise<SpellbookView> {

@@ -1,13 +1,6 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { CLASS_LABELS, levelLabel, SPELL_BY_ID, SRD_ATTRIBUTION } from "../data/spells/index.ts";
-import {
-  castSpell,
-  copySpell,
-  errorText,
-  type CastMethod,
-  type CastOutcome,
-  type SpellbookView,
-} from "../lib/engine";
+import { copySpell, errorText, type SpellbookView } from "../lib/engine";
 import Modal from "./Modal";
 
 /** Выделение `***Название.***` и `**текст**` из текстов SRD. */
@@ -77,97 +70,17 @@ export function SpellText({ paragraphs }: { paragraphs: string[] }) {
   );
 }
 
-interface CastOption {
-  key: string;
-  label: string;
-  /** Применения кончились: вариант виден, но недоступен. */
-  disabled?: boolean;
-  method: CastMethod | null;
-  slotLevel: number | null;
-}
-
-/** Пометка усиления: «— усиление на 2 круга». */
-function upcast(slotLevel: number, spellLevel: number): string {
-  const diff = slotLevel - spellLevel;
-  if (diff <= 0) return "";
-  return ` — усиление на ${diff} ${diff === 1 ? "круг" : diff < 5 ? "круга" : "кругов"}`;
-}
-
-/** Способы сотворить заклинание, доступные персонажу прямо сейчас. Правила проверит движок. */
-function castOptions(book: SpellbookView, spellId: string, level: number): CastOption[] {
-  const ready = book.casters.some(
-    (c) => c.spells.some((s) => s.id === spellId && s.ready) || c.cantrips.some((s) => s.id === spellId),
-  );
-  const options: CastOption[] = [];
-  const featSlots = book.granted.some((g) => g.spell.id === spellId && g.slots_allowed);
-  if (level === 0) {
-    const granted = book.granted.some((g) => g.spell.id === spellId);
-    if (ready || granted) options.push({ key: "cantrip", label: "Заговор, без ячейки", method: null, slotLevel: null });
-    return options;
-  }
-  for (const g of book.granted.filter((g) => g.spell.id === spellId)) {
-    const uses = g.uses ? `осталось ${g.uses.current}/${g.uses.max}` : "неограниченно";
-    options.push({
-      key: `granted-${g.source}`,
-      label: `${g.source}: без ячейки, ${g.cast_level} круг (${uses})`,
-      method: "granted",
-      slotLevel: null,
-      disabled: g.uses?.current === 0,
-    });
-  }
-  if (ready || featSlots) {
-    for (const s of book.slots) {
-      if (s.level < level || s.pool.current === 0) continue;
-      options.push(
-        s.pact
-          ? {
-              key: "pact",
-              label: `Ячейка договора, ${s.level} круг (${s.pool.current}/${s.pool.max})${upcast(s.level, level)}`,
-              method: "pact",
-              slotLevel: null,
-            }
-          : {
-              key: `slot-${s.level}`,
-              label: `Ячейка ${s.level} круга (${s.pool.current}/${s.pool.max})${upcast(s.level, level)}`,
-              method: "slot",
-              slotLevel: s.level,
-            },
-      );
-    }
-    const spell = SPELL_BY_ID.get(spellId);
-    if (ready && spell?.ritual) {
-      options.push({ key: "ritual", label: "Ритуалом: без ячейки, +10 минут", method: "ritual", slotLevel: null });
-    }
-  }
-  const scroll = book.scrolls.find((s) => s.spell.id === spellId);
-  if (scroll) {
-    options.push({
-      key: "scroll",
-      label: `Со свитка, ${scroll.level} круг (×${scroll.count})${scroll.usable ? "" : " — нет в списке класса"}`,
-      method: "scroll",
-      slotLevel: null,
-    });
-  }
-  return options;
-}
-
 interface SpellCardProps {
   spellId: string;
-  /** Книга персонажа: если задана, в карточке есть кнопка «Сотворить». */
+  /** Книга персонажа: если задана, у свитка волшебника есть кнопка «Переписать в книгу». */
   book: SpellbookView | null;
   onClose: () => void;
-  onCast?: (outcome: CastOutcome) => void;
   /** Книга изменилась не накладыванием (переписали свиток). */
   onChanged?: (summary: string) => void;
 }
 
-export default function SpellCard({ spellId, book, onClose, onCast, onChanged }: SpellCardProps) {
+export default function SpellCard({ spellId, book, onClose, onChanged }: SpellCardProps) {
   const spell = SPELL_BY_ID.get(spellId);
-  const options = useMemo(
-    () => (book && spell ? castOptions(book, spellId, spell.level) : []),
-    [book, spellId, spell],
-  );
-  const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
@@ -178,24 +91,6 @@ export default function SpellCard({ spellId, book, onClose, onCast, onChanged }:
         <p className="p-4 text-sm text-muted">Заклинания «{spellId}» нет в каталоге.</p>
       </Modal>
     );
-  }
-
-  // Выбранный вариант, если он ещё доступен, иначе первый доступный.
-  const option =
-    options.find((o) => o.key === picked && !o.disabled) ?? options.find((o) => !o.disabled) ?? null;
-
-  function cast() {
-    if (!book || !option) return;
-    setBusy(true);
-    setError(null);
-    castSpell(book.character_id, spellId, option.method, option.slotLevel)
-      .then((outcome) => {
-        setResult(outcome.summary);
-        setPicked(null);
-        onCast?.(outcome);
-      })
-      .catch((e: unknown) => setError(errorText(e)))
-      .finally(() => setBusy(false));
   }
 
   // Свиток заклинания у волшебника, которого нет в его книге, — можно переписать.
@@ -261,39 +156,8 @@ export default function SpellCard({ spellId, book, onClose, onCast, onChanged }:
           Классы: {spell.classes.map((c) => CLASS_LABELS[c] ?? c).join(", ") || "—"}
         </p>
 
-        {book && (
+        {(canCopy || result || error) && (
           <div className="space-y-2 border-t border-edge pt-4">
-            {options.length === 0 ? (
-              <p className="text-sm text-muted">
-                Сейчас сотворить нельзя: заклинание не подготовлено, нет свободных ячеек, свитка или зарядов.
-              </p>
-            ) : (
-              <>
-                <label className="block text-xs text-muted" htmlFor="cast-option">
-                  Чем сотворить
-                </label>
-                <select
-                  id="cast-option"
-                  value={option?.key ?? ""}
-                  onChange={(e) => setPicked(e.target.value)}
-                  className="w-full rounded-md border border-edge bg-ink px-3 py-2 text-sm"
-                >
-                  {options.map((o) => (
-                    <option key={o.key} value={o.key} disabled={o.disabled}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  disabled={busy || !option}
-                  onClick={cast}
-                  className="w-full rounded-md bg-blood px-4 py-2.5 font-medium text-parchment hover:bg-blood/80 disabled:opacity-40"
-                >
-                  Сотворить
-                </button>
-              </>
-            )}
             {canCopy && (
               <button
                 type="button"

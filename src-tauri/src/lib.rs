@@ -13,11 +13,11 @@ use ai::{
     AiSettings, AiSettingsView, ChatMessage, MasterReply, ModelInfo, Provider, SettingsStore,
 };
 use dnd_engine::{
-    validate_hero as check_hero, Campaign, CardDraft, CastMethod, CastOutcome, CastRequest,
-    CharacterSheet, CustomCard, ExprRoll, HeroSpec, InventoryView, KbCard, KbOverride, LevelGain,
-    LoadReport, LuckyReroll, MasterNote, NewNote, NoteEdit, NoteKind, NoteLayer, PartyView,
-    RestKind, RestResult, SaveData, SaveState, Scene, Session, SheetDetails, SheetEdit,
-    SheetProposal, SlotRef, SlotRestoreOutcome, SpellEntry, SpellbookView, TreasuryView, UndoInfo,
+    validate_hero as check_hero, Campaign, CardDraft, CharacterSheet, CustomCard, ExprRoll,
+    HeroSpec, InventoryView, KbCard, KbOverride, LevelGain, LoadReport, LuckyReroll, MasterNote,
+    NewNote, NoteEdit, NoteKind, NoteLayer, PartyView, RestKind, RestResult, SaveData, SaveState,
+    Scene, Session, SheetDetails, SheetEdit, SheetProposal, SlotRef, SlotRestoreOutcome,
+    SpellEntry, SpellbookView, TreasuryView, UndoInfo,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tauri::{Emitter, Manager, State};
@@ -118,18 +118,6 @@ fn prepare_spells(
     state: State<'_, SessionState>,
 ) -> Result<SpellbookView, String> {
     lock(&state)?.prepare_spells(&id, &caster_id, &spells).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn cast_spell(
-    id: String,
-    spell_id: String,
-    method: Option<CastMethod>,
-    slot_level: Option<u8>,
-    state: State<'_, SessionState>,
-) -> Result<CastOutcome, String> {
-    let request = CastRequest { spell_id, method, slot_level };
-    lock(&state)?.cast_spell(&id, &request).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -871,14 +859,6 @@ fn ai_select_model(
     Ok(settings.view())
 }
 
-/// Полоса боя над чатом: участники по инициативе и состояние словами; `None` — боя нет.
-#[tauri::command]
-fn combat_strip(
-    state: State<'_, SessionState>,
-) -> Result<Option<Vec<dnd_engine::StripFighter>>, String> {
-    Ok(lock(&state)?.combat_strip())
-}
-
 /// Итог броска игрока этого хода — для лога лотка.
 #[tauri::command]
 fn player_roll(state: State<'_, SessionState>) -> Result<Option<String>, String> {
@@ -1329,7 +1309,6 @@ pub fn run() {
             preparation_options,
             prepare_spells,
             copy_spell,
-            cast_spell,
             change_slot,
             restore_slot,
             character_details,
@@ -1378,7 +1357,6 @@ pub fn run() {
             ai_set_claude_effort,
             set_tray_only,
             expected_roll,
-            combat_strip,
             player_roll,
             ai_list_models,
             ai_chat,

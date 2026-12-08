@@ -12,9 +12,8 @@
 use std::cell::RefCell;
 
 use dnd_engine::{
-    validate_hero, Campaign, CardDraft, CardFact, CastMethod, CastRequest, HeroSpec, KbCard,
-    LevelGain, NewNote, NoteEdit, NoteKind, NoteLayer, RestKind, SaveData, Scene, Session,
-    SheetEdit, SlotRef, Xoshiro256,
+    validate_hero, Campaign, CardDraft, CardFact, HeroSpec, KbCard, LevelGain, NewNote, NoteEdit,
+    NoteKind, NoteLayer, RestKind, SaveData, Scene, Session, SheetEdit, SlotRef, Xoshiro256,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -94,12 +93,6 @@ pub enum Request {
         spell_id: String,
         from_scroll: bool,
     },
-    CastSpell {
-        id: String,
-        spell_id: String,
-        method: Option<CastMethod>,
-        slot_level: Option<u8>,
-    },
     ChangeSlot {
         id: String,
         slot: SlotRef,
@@ -113,8 +106,6 @@ pub enum Request {
     EngineLog,
     /// Бросок, объявленный мастером (очередь лотка).
     ExpectedRoll,
-    /// Полоса боя над чатом.
-    CombatStrip,
     /// Итог броска игрока этого хода (лог лотка).
     PlayerRoll,
     /// Настройка игры «Броски только через лоток».
@@ -397,10 +388,6 @@ fn dispatch(session: &mut Session, request: Request) -> Result<Value, String> {
         Request::CopySpell { id, spell_id, from_scroll } => {
             to_value(session.copy_spell(&id, &spell_id, from_scroll).map_err(|e| e.to_string())?)
         }
-        Request::CastSpell { id, spell_id, method, slot_level } => {
-            let request = CastRequest { spell_id, method, slot_level };
-            to_value(session.cast_spell(&id, &request).map_err(|e| e.to_string())?)
-        }
         Request::ChangeSlot { id, slot, spend } => {
             to_value(session.change_slot(&id, slot, spend).map_err(|e| e.to_string())?)
         }
@@ -409,7 +396,6 @@ fn dispatch(session: &mut Session, request: Request) -> Result<Value, String> {
         }
         Request::EngineLog => to_value(session.engine_log()),
         Request::ExpectedRoll => to_value(session.expected_roll()),
-        Request::CombatStrip => to_value(session.combat_strip()),
         Request::PlayerRoll => to_value(dnd_master::player_roll_line(session)),
         Request::SetTrayOnly { on } => {
             session.set_tray_only(on);
@@ -674,18 +660,6 @@ mod tests {
         let book = call(&mut s, json!({ "cmd": "spellbook", "id": "pc.nikis" }));
         assert_eq!(book["ok"]["slots"][0]["pact"], true);
         assert_eq!(book["ok"]["casters"][0]["save_dc"], 17);
-
-        let cast = call(
-            &mut s,
-            json!({ "cmd": "cast_spell", "id": "npc.valeria", "spellId": "bless", "slotLevel": 2 }),
-        );
-        assert_eq!(cast["ok"]["cast_level"], 2);
-        assert_eq!(cast["ok"]["method"], "slot");
-        let refused = call(
-            &mut s,
-            json!({ "cmd": "cast_spell", "id": "pc.nikis", "spellId": "cone-of-cold", "method": null }),
-        );
-        assert!(refused["err"].as_str().unwrap().contains("Конус холода"));
 
         let changed = call(
             &mut s,
