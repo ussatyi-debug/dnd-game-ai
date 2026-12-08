@@ -44,16 +44,7 @@ const book = engine.call<{ slots: { pact: boolean; pool: { current: number } }[]
   id: "pc.nikis",
 });
 assert.equal(book.slots[0]?.pact, true);
-const cast = engine.call<{ cast_level: number; summary: string }>({
-  cmd: "cast_spell",
-  id: "pc.nikis",
-  spellId: "scorching-ray",
-  method: null,
-  slotLevel: null,
-});
-// Ячейки договора колдуна 9 уровня — 5 круга.
-assert.equal(cast.cast_level, 5);
-assert.ok(cast.summary.includes("Палящий луч"));
+// Заклинание накладывает только мастер (кнопка «Сотворить» убрана в 0.11.1).
 const applied = engine.call<{ text: string; actions: { ok: boolean }[] }>({
   cmd: "master_apply",
   text: 'Вспышка.\n```engine\n{"cmd":"cast","character":"npc.valeria","spell":"bless"}\n```',
