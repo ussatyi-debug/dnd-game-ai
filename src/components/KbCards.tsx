@@ -49,20 +49,44 @@ function lands(): Map<string, Set<string>> {
   return landIndex;
 }
 
-/** Земля по началам слов (4 буквы — «Нижней Гавани» = «Нижняя Гавань»): все значимые слова
- *  места ведут в одну землю. */
+/** Земли людей (группы встроенных карточек NPC): «Вейденбург», «Нойштадт»… */
+let peopleLands: string[] | null = null;
+function peopleGroups(): string[] {
+  if (peopleLands) return peopleLands;
+  const set = new Set<string>();
+  for (const e of KB_ENTRIES) if ((e.section === "npc" || e.section === "known") && e.group) set.add(e.group);
+  peopleLands = [...set];
+  return peopleLands;
+}
+
+const stems4 = (t: string) => nameWords(t).filter((w) => w.length >= 4).map((w) => w.slice(0, 4));
+
+/** Земля по месту сцены (0.11.2): встроенная карточка, чьё название или подзаголовок
+ *  совпадает с местом хотя бы двумя словами («Нижней Гавани» = «Нижняя Гавань»), — её земля
+ *  людей, а если карточка — место (земля мест — край, «Побережье»), — земля людей, названная в
+ *  её тексте («…Вейденбурга»). */
 function landOfPlace(place: string): string | null {
-  const stems = (t: string) => nameWords(t).map((w) => w.slice(0, 4));
-  const want = stems(place);
+  const want = stems4(place);
   if (want.length === 0) return null;
-  const groups = new Set<string>();
+  const people = peopleGroups();
+  // Земля названа в месте целиком («Вейденбурга»), а не началом слова («Чёрного» ≠ «Черноводье»).
+  const words = nameWords(place);
+  const exact = people.find((g) => {
+    const gw = nameWords(g).filter((w) => w.length >= 4);
+    return gw.length > 0 && gw.every((w) => words.some((x) => x.startsWith(w.slice(0, Math.max(4, w.length - 2)))));
+  });
+  if (exact) return exact;
+  let best: { e: (typeof KB_ENTRIES)[number]; score: number } | null = null;
   for (const e of KB_ENTRIES) {
-    if (!BY_LAND.has(`${e.layer}/${e.section}`) || !e.group) continue;
-    const own = stems(e.title);
-    // Встроенное место целиком названо в месте сцены («Нижняя Гавань» в «Портовый храм Нижней Гавани»).
-    if (own.length > 0 && own.every((w) => want.includes(w))) groups.add(e.group);
+    if (!e.group) continue;
+    const own = stems4(`${e.title} ${e.subtitle ?? ""}`);
+    const score = want.filter((w) => own.includes(w)).length;
+    if (score >= Math.min(2, want.length) && (!best || score > best.score)) best = { e, score };
   }
-  return groups.size === 1 ? ([...groups][0] ?? null) : null;
+  if (!best) return null;
+  if (people.includes(best.e.group)) return best.e.group;
+  const text = stems4(`${best.e.title} ${best.e.subtitle ?? ""} ${best.e.summary}`);
+  return people.find((g) => stems4(g).length > 0 && stems4(g).every((w) => text.includes(w))) ?? null;
 }
 
 /** Земля карточки: своя (мастер указал), у связанной встроенной карточки, по месту сцены, где
@@ -74,7 +98,7 @@ function landOf(c: CustomCard): string {
   const linked = c.link ? KB_BY_ID.get(c.link) : undefined;
   if (linked?.group && BY_LAND.has(`${linked.layer}/${linked.section}`)) return linked.group;
   const place = c.place?.trim();
-  const byPlace = place ? (KB_BY_ID.get(place)?.group ?? landOfPlace(place)) : null;
+  const byPlace = place ? landOfPlace(KB_BY_ID.get(place)?.title ?? place) : null;
   if (byPlace) return byPlace;
   const words = nameWords(c.title);
   if (words.length > 0) {
