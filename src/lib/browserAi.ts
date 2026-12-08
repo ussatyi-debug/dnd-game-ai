@@ -7,7 +7,8 @@
 
 import type { AiSettingsView, ChatRole, ModelInfo, Provider } from "./engine";
 
-type WebProvider = Exclude<Provider, "local">;
+// Свой сервер — только в приложении: браузер не пускает запрос к чужому серверу без CORS.
+type WebProvider = Exclude<Provider, "local" | "custom">;
 
 interface Stored {
   /** Мастера ведёт Claude (страница внутри Claude). */
@@ -101,7 +102,9 @@ function parseYandex(text: string): string {
 }
 
 export function webAiSetKey(provider: Provider, key: string): AiSettingsView {
-  if (provider === "local") throw new Error("Локальная модель доступна в приложениях для ПК и Android");
+  if (provider === "local" || provider === "custom") {
+    throw new Error("Локальная модель и свой сервер доступны в приложениях для ПК и Android");
+  }
   const value = key.trim();
   state = {
     ...state,
@@ -112,7 +115,9 @@ export function webAiSetKey(provider: Provider, key: string): AiSettingsView {
 }
 
 export function webAiSelectModel(provider: Provider, model: string): AiSettingsView {
-  if (provider === "local") throw new Error("Локальная модель доступна в приложениях для ПК и Android");
+  if (provider === "local" || provider === "custom") {
+    throw new Error("Локальная модель и свой сервер доступны в приложениях для ПК и Android");
+  }
   state = { ...state, claude: false, provider, model };
   save();
   return webAiSettings();
@@ -155,7 +160,7 @@ function keyFor(provider: WebProvider): string {
 }
 
 export async function webAiListModels(provider: Provider): Promise<ModelInfo[]> {
-  if (provider === "local") return [];
+  if (provider === "local" || provider === "custom") return [];
   const key = keyFor(provider);
   if (provider === "gemini") {
     const body = await request(

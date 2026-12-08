@@ -5,6 +5,7 @@
 //! можно сменить посреди сцены — следующий ответ даст новая модель с тем же контекстом.
 
 pub mod anthropic;
+pub mod custom;
 pub mod gemini;
 pub mod ollama;
 pub mod openai;
@@ -30,15 +31,18 @@ pub enum Provider {
     Local,
     /// YandexGPT и другие модели Yandex AI Studio.
     Yandex,
+    /// Свой сервер с OpenAI-совместимым API (oMLX, LM Studio, llama.cpp, vLLM).
+    Custom,
 }
 
 impl Provider {
-    pub const ALL: [Provider; 5] = [
+    pub const ALL: [Provider; 6] = [
         Provider::Gemini,
         Provider::OpenAi,
         Provider::Anthropic,
         Provider::Yandex,
         Provider::Local,
+        Provider::Custom,
     ];
 
     pub fn label(self) -> &'static str {
@@ -48,6 +52,7 @@ impl Provider {
             Provider::Anthropic => "Claude (Anthropic)",
             Provider::Local => "Локальная модель",
             Provider::Yandex => "YandexGPT (Яндекс)",
+            Provider::Custom => "Свой сервер (OpenAI-совместимый)",
         }
     }
 
@@ -213,6 +218,9 @@ pub struct AiSettings {
     /// Ключ Anthropic (Claude).
     #[serde(default)]
     pub anthropic_api_key: Option<String>,
+    /// Свой сервер: адрес OpenAI-совместимого API и, через пробел, API-ключ (если нужен).
+    #[serde(default)]
+    pub custom_server: Option<String>,
     /// Модель второго шага (данные движка) по провайдерам; пустая строка — та же, что у мастера.
     /// Нет записи — дешёвая модель по умолчанию ([`default_update_model`]).
     #[serde(default)]
@@ -234,8 +242,9 @@ pub fn default_update_model(provider: Provider) -> Option<&'static str> {
         Provider::Anthropic => Some("claude-haiku-5-5"),
         Provider::OpenAi => Some("gpt-6-luna"),
         Provider::Gemini => Some("gemini-flash-lite-latest"),
-        // Локальная модель и Яндекс: вторая модель — ещё одна загрузка или другой тариф.
-        Provider::Local | Provider::Yandex => None,
+        // Локальная модель, Яндекс и свой сервер: вторая модель — ещё одна загрузка или
+        // другой тариф.
+        Provider::Local | Provider::Yandex | Provider::Custom => None,
     }
 }
 
@@ -275,6 +284,14 @@ fn hint_for(provider: Provider, key: &str) -> String {
         // ID каталога не секрет, от ключа — последние символы.
         Provider::Yandex => match yandex::YandexKey::parse(key) {
             Ok(k) => format!("{} {}", k.folder, hint(&k.api_key)),
+            Err(_) => hint(key),
+        },
+        // Адрес своего сервера показывается, от ключа — последние символы.
+        Provider::Custom => match custom::CustomServer::parse(key) {
+            Ok(s) => match &s.api_key {
+                Some(k) => format!("{} {}", s.url, hint(k)),
+                None => s.url,
+            },
             Err(_) => hint(key),
         },
         _ => hint(key),
@@ -343,6 +360,7 @@ impl AiSettings {
             Provider::Anthropic => self.anthropic_api_key.as_deref(),
             Provider::Local => Some(self.local_url.as_deref().unwrap_or(ollama::DEFAULT_URL)),
             Provider::Yandex => self.yandex_key.as_deref(),
+            Provider::Custom => self.custom_server.as_deref(),
         };
         key.filter(|k| !k.is_empty())
     }
@@ -366,6 +384,12 @@ impl AiSettings {
                         let k = yandex::YandexKey::parse(&v)?;
                         Some(format!("{} {}", k.folder, k.api_key))
                     }
+                    None => None,
+                }
+            }
+            Provider::Custom => {
+                self.custom_server = match value {
+                    Some(v) => Some(custom::CustomServer::parse(&v)?.stored()),
                     None => None,
                 }
             }
@@ -419,6 +443,7 @@ pub async fn list_models(
         Provider::Anthropic => anthropic::list_models(client, key).await,
         Provider::Local => ollama::list_models(client, key).await,
         Provider::Yandex => yandex::list_models(client, key).await,
+        Provider::Custom => custom::list_models(client, key).await,
     }
 }
 
@@ -484,6 +509,9 @@ pub async fn chat_with(
             }
             Provider::Yandex => {
                 yandex::generate(client, key, &model, system, history, json_mode).await
+            }
+            Provider::Custom => {
+                custom::generate(client, key, &model, system, history, json_mode).await
             }
         };
         match result {
@@ -565,8 +593,8 @@ mod tests {
         assert_eq!(s.key(), Some("sk-proj-Secret9876"));
         let view = s.view();
         assert_eq!(view.key_hint.as_deref(), Some("…9876"));
-        // Порядок провайдеров: Gemini, OpenAI, Claude, Яндекс, локальная модель.
-        assert_eq!(view.providers.len(), 5);
+        // Порядок провайдеров: Gemini, OpenAI, Claude, Яндекс, локальная модель, свой сервер.
+        assert_eq!(view.providers.len(), 6);
         assert!(view.providers[4].ready);
         assert_eq!(view.providers[4].key_hint.as_deref(), Some(ollama::DEFAULT_URL));
         assert!(view.providers[1].has_key);
@@ -582,6 +610,12 @@ mod tests {
         s.set_key(Provider::Local, "192.168.1.25:11434").unwrap();
         assert_eq!(s.key_for(Provider::Local), Some("http://192.168.1.25:11434"));
         assert!(s.set_key(Provider::Local, "http://a b").is_err());
+        s.set_key(Provider::Custom, "10.49.0.3:8000 sk-mine5555").unwrap();
+        assert_eq!(s.key_for(Provider::Custom), Some("http://10.49.0.3:8000/v1 sk-mine5555"));
+        assert_eq!(
+            s.view().providers[5].key_hint.as_deref(),
+            Some("http://10.49.0.3:8000/v1 …5555")
+        );
         assert_eq!(serde_json::to_string(&Provider::OpenAi).unwrap(), "\"openai\"");
         // Старые настройки без ключа OpenAI читаются.
         let old: AiSettings =

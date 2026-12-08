@@ -187,7 +187,7 @@ pub async fn cloud_models(
         }
         // У SpeechKit одна модель синтеза; голоса выбираются отдельно.
         Provider::Yandex => vec!["speechkit".into()],
-        Provider::Anthropic | Provider::Local => {
+        Provider::Anthropic | Provider::Local | Provider::Custom => {
             return Err("У этого провайдера нет озвучки — выберите Piper, свой сервер, OpenAI, Gemini или Яндекс".into())
         }
     };
@@ -289,7 +289,9 @@ pub async fn cloud_synth(
             }
             Ok(r.bytes().await.map_err(|e| network_error("Яндекс", e))?.to_vec())
         }
-        Provider::Anthropic | Provider::Local => Err("У этого провайдера нет озвучки".into()),
+        Provider::Anthropic | Provider::Local | Provider::Custom => {
+            Err("У этого провайдера нет озвучки".into())
+        }
     }
 }
 

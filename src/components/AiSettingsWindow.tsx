@@ -83,6 +83,13 @@ const PROVIDER_INFO: Record<Provider, { short: string; keyPlaceholder: string; k
       "Ollama слушает порт 11434. На этом ПК — http://localhost:11434. С телефона или другого устройства — http://IP_ПК:11434 (IP — строка «IPv4-адрес» в ipconfig на ПК). На ПК с Ollama нужны переменная OLLAMA_HOST=0.0.0.0 (и перезапуск Ollama) и разрешение порта 11434 в брандмауэре. Проверка с телефона: открыть адрес в браузере — должно быть «Ollama is running».",
     filter: "Фильтр: qwen, gemma…",
   },
+  custom: {
+    short: "Свой сервер",
+    keyPlaceholder: "http://10.49.0.3:8000/v1 — через пробел API-ключ, если нужен",
+    keyNote:
+      "Любой сервер с OpenAI-совместимым API: oMLX, LM Studio, llama.cpp, vLLM. Адрес обычно оканчивается на /v1. Запросы к модели делает игра на этом устройстве: сервер в VPN доступен, только если VPN включён здесь (для игры с телефона — на телефоне). В веб-версии браузер может не пустить запрос к чужому серверу.",
+    filter: "Фильтр: qwen, gemma…",
+  },
 };
 
 export default function AiSettingsWindow({
@@ -154,7 +161,9 @@ export default function AiSettingsWindow({
       setStatus(
         provider === "local"
           ? `Связь с Ollama есть, установлено моделей: ${list.length}`
-          : `Ключ сохранён, доступно моделей: ${list.length}`,
+          : provider === "custom"
+            ? `Связь с сервером есть, моделей: ${list.length}`
+            : `Ключ сохранён, доступно моделей: ${list.length}`,
       );
     });
   }
@@ -261,7 +270,11 @@ export default function AiSettingsWindow({
                         ? "ведёт мастера"
                         : p.provider === "local"
                           ? "Ollama"
-                          : p.has_key
+                          : p.provider === "custom"
+                            ? p.has_key
+                              ? "адрес задан"
+                              : "нет адреса"
+                            : p.has_key
                             ? `ключ ${p.key_hint}`
                             : "нет ключа"}
                   </span>
@@ -272,17 +285,23 @@ export default function AiSettingsWindow({
 
           <form onSubmit={saveKey} className="space-y-2">
             <h3 className="font-medium">
-              {tab === "local" ? "Адрес сервера Ollama" : `API-ключ ${providerView?.label ?? ""}`}
+              {tab === "local"
+                ? "Адрес сервера Ollama"
+                : tab === "custom"
+                  ? "Адрес сервера (и API-ключ)"
+                  : `API-ключ ${providerView?.label ?? ""}`}
             </h3>
             <div className="flex gap-2">
               <input
-                type={tab === "local" ? "text" : "password"}
+                type={tab === "local" || tab === "custom" ? "text" : "password"}
                 value={key}
                 onChange={(e) => setKey(e.target.value)}
                 placeholder={
                   tab === "local"
                     ? `Сейчас ${providerView?.key_hint ?? "http://localhost:11434"}`
-                    : providerView?.has_key
+                    : tab === "custom" && providerView?.has_key
+                      ? `Сейчас ${providerView.key_hint}`
+                      : providerView?.has_key
                       ? `Ввести новый ключ (сейчас ${providerView.key_hint})`
                       : info.keyPlaceholder
                 }
@@ -295,12 +314,14 @@ export default function AiSettingsWindow({
                 disabled={busy || (key.trim() === "" && tab !== "local")}
                 className="rounded-md bg-blood px-4 py-2 text-parchment disabled:opacity-40"
               >
-                {tab === "local" ? "Проверить связь" : "Сохранить"}
+                {tab === "local" || tab === "custom" ? "Проверить связь" : "Сохранить"}
               </button>
             </div>
             <p className="text-xs text-muted">
               {tab === "local"
                 ? "Пустое поле — Ollama на этом ПК. "
+                : tab === "custom"
+                  ? "Адрес хранится в папке настроек приложения на этом устройстве. "
                 : app
                   ? "Ключ хранится в папке настроек приложения на этом устройстве. "
                   : "Ключ хранится только в этом браузере и уходит только в API провайдера. "}

@@ -2,18 +2,19 @@
 //
 // Двухшаговый ход: мастер сначала рассказывает сцену (игрок видит её сразу), затем вторым
 // запросом модель переводит рассказ в команды движка. Слабым моделям так проще: каждый шаг —
-// одна задача. По умолчанию включён для локальных моделей и Яндекса.
+// одна задача. По умолчанию включён для локальных моделей, своего сервера и Яндекса.
 //
 // История: мастеру уходят последние N заявок игрока с ответами; раньше — хроника по дням.
 
 /** Кто ведёт мастера: провайдер приложения или Claude внутри Claude. */
-export type MasterEngine = "gemini" | "openai" | "anthropic" | "yandex" | "local" | "claude";
+export type MasterEngine = "gemini" | "openai" | "anthropic" | "yandex" | "local" | "custom" | "claude";
 
 export const MASTER_ENGINE_LABEL: Record<MasterEngine, string> = {
   gemini: "Gemini",
   openai: "ChatGPT",
   yandex: "YandexGPT",
   local: "локальная модель",
+  custom: "свой сервер",
   anthropic: "Claude по API",
   claude: "Claude",
 };
@@ -23,6 +24,7 @@ const TWO_STEP_DEFAULT: Record<MasterEngine, boolean> = {
   openai: false,
   yandex: true,
   local: true,
+  custom: true,
   anthropic: false,
   claude: false,
 };
