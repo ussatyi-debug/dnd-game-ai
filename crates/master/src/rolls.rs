@@ -1241,6 +1241,22 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
                 json!({ "cmd": "hp", "character": id, "damage": total, "roll": true }).to_string(),
             );
         }
+        // Двухшаговый ход: урон члену отряда после попадания того же атакующего движок
+        // записывает сам (0.11.2: мастер написал «если достанет, урон 4», второй шаг не прислал
+        // hp — урон пропал). hp второго шага с тем же уроном не повторяется.
+        if let (Some(id), false, false, None, true) =
+            (&member, apply_damage, hidden, &missed, damage)
+        {
+            let hit = actor.as_deref().is_some_and(|a| session.attack_hit_on(&target_name, a));
+            if hit {
+                let amount = u32::try_from(total.max(0)).unwrap_or(0);
+                if amount > 0 && session.change_hp(id, dnd_engine::HpChange::Damage(amount)).is_ok()
+                {
+                    session.note_pool_damage(id, amount);
+                    line.push_str(" — урон записан движком");
+                }
+            }
+        }
         session.note_master_roll(&line);
         rolls.push(MasterRoll {
             who,
@@ -1474,6 +1490,39 @@ mod tests {
         let last = s.last_turn_rolls().join("\n");
         assert!(last.contains("атака: Арбалетчик → Никис"), "{last}");
         assert!(last.contains("уже брошена"), "{last}");
+    }
+
+    #[test]
+    fn two_step_pool_damage_after_a_hit_is_recorded_once() {
+        let mut s = session();
+        s.start_combat(
+            vec![dnd_engine::NewFighter { name: "Вор".into(), ..Default::default() }],
+            false,
+            &[],
+        )
+        .unwrap();
+        let pool = s.deal_dice_pool(8).clone();
+        let d20 = i64::from(pool.remaining(20)[0]);
+        let d6 = pool.remaining(6)[0];
+        let nikis = s.character("pc.nikis").unwrap().clone();
+        let hit = d20 != 1 && (d20 == 20 || d20 + 30 >= i64::from(nikis.armor_class));
+        assert!(hit, "+30 попадает всегда, кроме 1");
+        let before = nikis.hit_points.current + nikis.hit_points.temporary;
+        let text =
+            "Вор бьёт [[1d20+30 | атака: Вор → Никис]], урон [[1d6 > pc.nikis | урон: Вор]].";
+        let turn = resolve_pool(&mut s, text, false);
+        assert!(turn.commands.is_empty());
+        let after = s.character("pc.nikis").unwrap().hit_points;
+        assert_eq!(before - (after.current + after.temporary), d6, "{before} -> {after:?}");
+        // Второй шаг прислал тот же урон — второй раз не списывается.
+        let again = crate::apply_directives(
+            &mut s,
+            &format!(
+                "```engine\n{{\"cmd\":\"hp\",\"character\":\"pc.nikis\",\"damage\":{d6}}}\n```"
+            ),
+        );
+        assert!(again.actions[0].summary.contains("уже записан"), "{:?}", again.actions);
+        assert_eq!(s.character("pc.nikis").unwrap().hit_points.current, after.current);
     }
 
     #[test]

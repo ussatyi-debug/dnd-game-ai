@@ -593,6 +593,25 @@ impl Session {
         (format!("Лечение {amount}: «{named}» не из отряда — хиты NPC движок не ведёт"), None)
     }
 
+    /// Урон члену отряда по броску пула записан движком (двухшаговый ход, 0.11.2).
+    pub fn note_pool_damage(&mut self, id: &str, amount: u32) {
+        let turn = self.master_turn;
+        self.pool_damage.retain(|(t, ..)| *t == turn);
+        self.pool_damage.push((turn, id.to_string(), amount));
+    }
+
+    /// Урон члену отряда с этим числом уже записан движком по броску пула — снимает отметку.
+    pub fn take_pool_damage(&mut self, id: &str, amount: u32) -> bool {
+        let turn = self.master_turn;
+        match self.pool_damage.iter().position(|(t, i, n)| *t == turn && i == id && *n == amount) {
+            Some(i) => {
+                self.pool_damage.remove(i);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Лечение члена отряда, уже записанное движком по броску игрока в этом ходу.
     pub fn hero_heal_already_applied(&self, id: &str, amount: u32) -> bool {
         self.hero_roll_applied.as_ref().is_some_and(|d| {
@@ -662,6 +681,18 @@ impl Session {
             hit,
             line: line.trim().to_string(),
         });
+    }
+
+    /// Атакующий попал по цели в этом ходу мастера.
+    pub fn attack_hit_on(&self, target: &str, actor: &str) -> bool {
+        let Some(combat) = self.combat.as_ref() else { return false };
+        let Some(name) = combat.find(target).map(|i| combat.fighters[i].name.clone()) else {
+            return false;
+        };
+        let actor = fold(actor);
+        self.turn_attacks
+            .iter()
+            .any(|a| a.turn == self.master_turn && a.target == name && a.actor == actor && a.hit)
     }
 
     /// Атаки по цели в этом ходу мастера (атакующего `actor`, пустой — любого) все

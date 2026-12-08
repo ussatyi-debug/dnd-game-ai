@@ -1000,6 +1000,14 @@ fn run(session: &mut Session, cmd: &Value) -> Result<String, String> {
                     ));
                 }
             }
+            // Урон по броску пула движок уже записал в первом шаге (0.11.2).
+            if let HpChange::Damage(n) = change {
+                if !from_roll && session.take_pool_damage(&character, n) {
+                    return Ok(format!(
+                        "ничего не изменилось: урон {n} уже записан движком по броску"
+                    ));
+                }
+            }
             if matches!(change, HpChange::Damage(_)) && !from_roll {
                 let name =
                     session.character(&character).map(|c| c.name.clone()).unwrap_or_default();
