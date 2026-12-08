@@ -375,7 +375,13 @@ export default function App() {
           setMessages((prev) => {
             const last = [...prev].reverse().find((m) => m.author === "master");
             if (!last || last.text.includes(line)) return prev;
-            return prev.map((m) => (m.id === last.id ? { ...m, text: `${m.text.trimEnd()}\n\n${line}` } : m));
+            // Строку «🎲 Бросок» мастер иногда пишет сам — остаётся одна, от движка (0.11.2).
+            const own = last.text
+              .split("\n")
+              .filter((l) => !l.trimStart().startsWith("🎲 Бросок:"))
+              .join("\n")
+              .trimEnd();
+            return prev.map((m) => (m.id === last.id ? { ...m, text: `${own}\n\n${line}` } : m));
           });
         }
       })

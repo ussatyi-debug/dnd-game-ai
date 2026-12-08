@@ -384,8 +384,7 @@ impl Session {
                 Err(e) => e.to_string(),
             })
         } else if label.starts_with("лечен") {
-            let (line, member) =
-                self.apply_hero_heal(&hero_id, named.as_deref().unwrap_or(""), total);
+            let (line, member) = self.apply_hero_heal(named.as_deref().unwrap_or(""), total);
             healed = member;
             Some(line)
         } else if label.starts_with("спасбросок от смерт") {
@@ -541,22 +540,24 @@ impl Session {
     }
 
     /// Лечение заклинанием героя по броску игрока (0.11.2): цель — названная в объявлении
-    /// броска (член отряда или участник боя), иначе сам герой. Хиты отряда движок меняет сам;
+    /// броска (член отряда или участник боя); без цели — только итог мастеру. Хиты отряда движок меняет сам;
     /// у участника боя не из отряда — уменьшает урон.
-    fn apply_hero_heal(
-        &mut self,
-        hero_id: &str,
-        named: &str,
-        total: i64,
-    ) -> (String, Option<(String, u32)>) {
+    fn apply_hero_heal(&mut self, named: &str, total: i64) -> (String, Option<(String, u32)>) {
         let amount = u32::try_from(total.max(0)).unwrap_or(0);
         if amount == 0 {
             return ("Лечение 0 — хиты не меняются".into(), None);
         }
         let key = fold(named);
-        let member = if key.is_empty() {
-            Some(hero_id.to_string())
-        } else {
+        // Цель не названа — движок не гадает (0.11.2: «Лечение ран» на Йоста вылечило Брама).
+        if key.is_empty() {
+            return (
+                format!(
+                    "Лечение {amount} (итог по листу): цель не названа — запиши его сам: {{\"cmd\":\"hp\",\"character\":\"<id>\",\"heal\":{amount}}}; в следующий раз — expect_roll «лечение: … → цель»"
+                ),
+                None,
+            );
+        }
+        let member = {
             self.party
                 .iter()
                 .find(|c| {
@@ -1658,6 +1659,15 @@ mod tests {
             s.combat().unwrap().fighters[s.combat().unwrap().find("Бандит").unwrap()].damage;
         s.commit_master_turn(s.checkpoint(), Vec::new());
         hero_roll(&mut s, "лечение: Лечение ран (1 круг)", false, 10, 7);
+        // Без цели движок не лечит никого.
+        assert!(s.apply_hero_roll().unwrap().contains("цель не названа"));
+        let hero = s.character(&id).unwrap().name.clone();
+        s.set_expected_roll(Some(crate::session::ExpectedRoll {
+            what: "лечение: Лечение ран".into(),
+            target: hero,
+            ..Default::default()
+        }));
+        s.commit_master_turn(s.checkpoint(), Vec::new());
         let note = s.apply_hero_roll().unwrap();
         assert!(note.contains("Лечение 17"), "{note}");
         assert_eq!(s.character(&id).unwrap().hit_points.current, 22);

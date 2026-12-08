@@ -138,6 +138,9 @@ pub struct SaveData {
     /// Спокойное начало кампании: ходов вступления осталось (0.11.1).
     #[cfg_attr(feature = "serde", serde(default))]
     pub opening_turns: u32,
+    /// Предложения мастера принять в отряд, ждущие игрока (0.11.2: пропадали при загрузке).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub recruits: Vec<crate::recruit::RecruitRequest>,
 }
 
 /// Итог загрузки.
@@ -339,6 +342,8 @@ impl Session {
         self.expected_roll = save.expected_roll;
         self.rests = save.rests;
         self.opening_turns = save.opening_turns;
+        self.next_recruit_id = save.recruits.iter().map(|r| r.id).max().unwrap_or(0);
+        self.recruits = save.recruits;
         self.tasks = save.tasks.into_iter().filter(|t| ids.contains(&t.character)).collect();
         self.chat_archive.clear();
         self.repair_links();
@@ -433,6 +438,7 @@ mod tests {
             expected_roll: state.expected_roll,
             rests: state.rests,
             opening_turns: state.opening_turns,
+            recruits: state.recruits,
         }
     }
 

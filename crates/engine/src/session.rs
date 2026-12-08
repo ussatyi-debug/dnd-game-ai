@@ -211,6 +211,8 @@ pub struct SaveState {
     pub rests: u64,
     /// Спокойное начало кампании (0.11.1): сколько ходов мастера ещё идёт вступление.
     pub opening_turns: u32,
+    /// Предложения мастера принять в отряд (0.11.2).
+    pub recruits: Vec<crate::recruit::RecruitRequest>,
 }
 
 /// Заявка игрока этого хода — для проверки ответа мастера (25.11.2026). В сохранение не идёт.
@@ -1185,6 +1187,7 @@ impl Session {
             expected_roll: self.expected_roll.clone(),
             rests: self.rests,
             opening_turns: self.opening_turns,
+            recruits: self.recruits.clone(),
         }
     }
 }
