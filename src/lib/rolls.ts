@@ -110,21 +110,33 @@ export function rollTone(roll: RollResult & { master?: TrayRoll["master"] }): Ro
   return "normal";
 }
 
-/**
- * Строки об опыте для игрока по действиям движка: «✦ Опыт: +2025 каждому — бой в камере»,
- * «✦ Повышение уровня: Сэр Никис — на длительном отдыхе». Знак ✦ — строка движка: озвучка её
- * не читает.
- */
+/** Строки движка для игрока под рассказом мастера: начисление опыта (✦) и оружие, попавшее в
+ *  атаки листа или ушедшее из них (⚔). Итог команды может быть многострочным (отдых с опытом). */
 export function xpLines(actions: { ok: boolean; summary: string }[]): string {
   const out: string[] = [];
   for (const a of actions) {
     if (!a.ok) continue;
-    const m = /(?:^|: )Опыт: \+(\d+) каждому(?: \((.*?)\))?(?:; порог уровня пройден — (.*?) \(повышение на длительном отдыхе\))?$/.exec(a.summary);
-    if (!m) continue;
-    out.push(`✦ Опыт: +${m[1]} каждому${m[2] ? ` — ${m[2]}` : ""}`);
-    if (m[3]) out.push(`✦ Повышение уровня: ${m[3]} — на длительном отдыхе`);
+    for (const line of a.summary.split("\n")) {
+      if (line.startsWith("⚔ ")) {
+        out.push(line);
+        continue;
+      }
+      const m = /(?:^|: )Опыт: \+(\d+) каждому(?: \((.*?)\))?(?:; порог уровня пройден — (.*?) \(повышение на длительном отдыхе\))?$/.exec(line);
+      if (!m) continue;
+      out.push(`✦ Опыт: +${m[1]} каждому${m[2] ? ` — ${m[2]}` : ""}`);
+      if (m[3]) out.push(`✦ Повышение уровня: ${m[3]} — на длительном отдыхе`);
+    }
   }
   return out.join("\n");
+}
+
+/** Строка под ответом мастера: что и какими кубами бросить по его просьбе (0.11.1). */
+export function rollAskLine(e: { what: string; dice: string; mode: string; count: number; target?: string }): string {
+  const aim = e.target ? ` → ${e.target}` : "";
+  const times = e.count > 1 ? ` ×${e.count}` : "";
+  const mode =
+    e.mode === "advantage" ? ", с преимуществом (2d20, берётся больший)" : e.mode === "disadvantage" ? ", с помехой (2d20, берётся меньший)" : "";
+  return `🎲 Бросок: ${e.what.trim() || "бросок"}${aim} — ${e.dice.trim() || "d20"}${times}${mode}`;
 }
 
 /** Группа кубов в очереди лотка: что бросить по просьбе мастера. */

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { readySignal } from "./lib/gamePrefs";
-import { rollQueue, xpLines, type QueueItem } from "./lib/rolls";
+import { gamePrefs, readySignal } from "./lib/gamePrefs";
+import { rollAskLine, rollQueue, xpLines, type QueueItem } from "./lib/rolls";
 import CharacterSheetPanel from "./components/CharacterSheetPanel";
 import ChatPanel, { LIVE_ID, type ChatMessage, type MasterMode } from "./components/ChatPanel";
 import DiceDrawer from "./components/DiceDrawer";
@@ -75,6 +75,7 @@ import {
   startCampaign,
   validateHero,
   spellbook,
+  setOpeningTurns,
   takeRest,
   type InventoryView,
   type LoadReport,
@@ -231,6 +232,21 @@ function hideKeyboard() {
   if (el instanceof HTMLElement) el.blur();
 }
 
+/** Ходов мастера во вступлении спокойной кампании (как в движке). */
+const OPENING_TURNS = 8;
+
+/** Начало кампании «сразу в дело» — как до 0.11.1. */
+const HOT_OPENING =
+  "Завязка — приключение, а не служба: место по предыстории — только точка старта. С самого начала есть угроза, тайна с опасностью или зов в дорогу (чудовище, похищение, проклятие, руины, погоня, находка, за которой охотятся); цели героя — действие: найти, спасти, выследить, добыть, защитить, сбежать, — с путём за стены города. Первая опасность или схватка — в первые 3–5 ходов. Бумажное дело (сверка реестров, отчётов, подписей, расхождения в учёте) не может быть целью — разве что зацепкой к действию. " +
+  "Сначала скрытая подготовка командами (игрок её не видит): в слой игрока — запись «Предыстория героя», связанная с завязкой, и 2–3 начальные цели (new_card goals с заказчиком и шагами); в слой мастера — зацепки, связанные с героем NPC и тайна героя (secret/plan), 1–2 таймера с угрозой. " +
+  "Затем вступление: где герой, что случилось и чем это грозит, какие у него цели; опиши место и людей вокруг и спроси, что делает герой. Спутников пока нет. Время суток во вступлении — строго как в сцене; если завязке нужно другое время, сначала смени его командой scene, а в рассказе назови то же.";
+
+/** Спокойное начало кампании (0.11.1): игрок успевает погрузиться, прежде чем мир позовёт. */
+const CALM_OPENING =
+  "Начало спокойное: первые ~5 ходов — обычный день героя по предыстории (место, запахи, распорядок, 1–2 знакомых по прошлой жизни, мелкие дела). Никто из незнакомцев не навязывает задание, нет сроков и таймеров, нет схваток, если герой не начнёт сам. Фоном — 1–2 зацепки к будущему приключению (слух, странная деталь, объявление, обрывок разговора): игрок сам решает, тянуть ли за нить. Если за 5–8 ходов он ни за что не взялся — зацепка подходит ближе (к герою обращаются, рядом что-то случается), но с выбором и без угроз «до вечера». Первая опасность — после того, как герой взялся за нить. Бумажное дело (реестры, отчёты, подписи) — не цель, разве что зацепка к действию. " +
+  "Сначала скрытая подготовка командами (игрок её не видит): в слой игрока — запись «Предыстория героя» и 1–2 личные цели по предыстории и мировоззрению (new_card goals, без заказчика-незнакомца); в слой мастера — 2–3 зацепки к приключениям и тайна героя (secret/plan) — таймеры с угрозой заведёшь, когда герой возьмётся за зацепку. " +
+  "Затем вступление: где герой, какое утро у него сегодня, место и люди вокруг; закончи вопросом, что делает герой. Спутников пока нет. Время суток во вступлении — строго как в сцене.";
+
 export default function App() {
   const engineAvailable = isEngineAvailable();
   const aiAvailable = isAiAvailable();
@@ -353,6 +369,15 @@ export default function App() {
         if (key === expectedKey.current) return;
         expectedKey.current = key;
         setRollQueueItems(e ? rollQueue(e) : []);
+        // Что и какими кубами бросать — строкой под ответом мастера: модель не всегда называет.
+        if (e) {
+          const line = rollAskLine(e);
+          setMessages((prev) => {
+            const last = [...prev].reverse().find((m) => m.author === "master");
+            if (!last || last.text.includes(line)) return prev;
+            return prev.map((m) => (m.id === last.id ? { ...m, text: `${m.text.trimEnd()}\n\n${line}` } : m));
+          });
+        }
       })
       .catch(() => undefined);
     setSinceAutosave((n) => {
@@ -1072,11 +1097,13 @@ export default function App() {
         await refresh();
         const restored = result.characters.filter((c) => c.restored.length > 0);
         const name = kind === "long" ? "Длительный отдых" : "Короткий отдых";
+        // Длительный отдых выплачивает журнал опыта (0.11.1) — строкой движка.
+        const xp = result.xp ? xpLines([{ ok: true, summary: result.xp }]) : "";
         addMessage(
           "system",
-          restored.length > 0
+          (restored.length > 0
             ? `${name}: ${restored.map((c) => `${c.name} — ${c.restored.join(", ")}`).join("; ")}.`
-            : `${name}: восстанавливать нечего.`,
+            : `${name}: восстанавливать нечего.`) + (xp ? `\n${xp}` : ""),
         );
         autosave();
       })
@@ -1107,7 +1134,12 @@ export default function App() {
   function undoMaster() {
     undoMasterTurn()
       .then(async (actions) => {
-        addMessage("engine", `Отменены действия мастера (${actions.length}): ${actions.join("; ")}`);
+        addMessage(
+          "engine",
+          actions.length > 0
+            ? `Отменены действия мастера (${actions.length}): ${actions.join("; ")}`
+            : "Ход мастера отменён: команд не было, откатились броски этого хода",
+        );
         await refresh();
       })
       .catch((e: unknown) => {
@@ -1370,6 +1402,8 @@ export default function App() {
     const title = `Путь героя ${spec.name}`;
     const gold = equipment(draft).gold;
     const summary = specSummary(spec);
+    // Начало кампании: спокойное (погружение, решение владельца 08.12.2026) или сразу в дело.
+    const calm = gamePrefs().calmOpening;
     applyCampaign(id);
     await startCampaign(
       { id, title, heroes: [spec] },
@@ -1380,9 +1414,7 @@ export default function App() {
         situation:
           `Начало новой кампании. ${spec.name} (${summary}, предыстория «${spec.background}», мировоззрение «${spec.alignment || "не указано"}») — ${spot}. ` +
           `Тон начальных целей по мировоззрению: ${alignmentTone(spec.alignment)}. ` +
-          "Завязка — приключение, а не служба: место по предыстории — только точка старта. С самого начала есть угроза, тайна с опасностью или зов в дорогу (чудовище, похищение, проклятие, руины, погоня, находка, за которой охотятся); цели героя — действие: найти, спасти, выследить, добыть, защитить, сбежать, — с путём за стены города. Первая опасность или схватка — в первые 3–5 ходов. Бумажное дело (сверка реестров, отчётов, подписей, расхождения в учёте) не может быть целью — разве что зацепкой к действию. " +
-          "Сначала скрытая подготовка командами (игрок её не видит): в слой игрока — запись «Предыстория героя», связанная с завязкой, и 2–3 начальные цели (new_card goals с заказчиком и шагами); в слой мастера — зацепки, связанные с героем NPC и тайна героя (secret/plan), 1–2 таймера с угрозой. " +
-          "Затем вступление: где герой, что случилось и чем это грозит, какие у него цели; опиши место и людей вокруг и спроси, что делает герой. Спутников пока нет. Время суток во вступлении — строго как в сцене; если завязке нужно другое время, сначала смени его командой scene, а в рассказе назови то же.",
+          (calm ? CALM_OPENING : HOT_OPENING),
         mood: "calm",
       },
       gold,
@@ -1397,6 +1429,7 @@ export default function App() {
       startDay: day,
       hero: { name: spec.name, summary, portrait: spec.portrait },
     };
+    await setOpeningTurns(calm ? OPENING_TURNS : 0).catch(() => undefined);
     await addCampaign(info).catch(() => undefined);
     setCampaigns((prev) => [info, ...prev.filter((c) => c.id !== id)]);
     setCurrentCampaignId(id);

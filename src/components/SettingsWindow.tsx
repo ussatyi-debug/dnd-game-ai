@@ -67,6 +67,12 @@ function GameSettingsPanel() {
           checked={prefs.rollsFromTray}
           onChange={(rollsFromTray) => update({ rollsFromTray })}
         />
+        <Toggle
+          label="Спокойное начало кампании"
+          hint="Первые ходы новой кампании — обычный день героя и зацепки фоном, без навязанных заданий и сроков. Без галочки — сразу в дело: угроза или зов в дорогу с первого ответа."
+          checked={prefs.calmOpening}
+          onChange={(calmOpening) => update({ calmOpening })}
+        />
       </section>
       <section className="space-y-3">
         <h3 className="font-serif text-gold">Ответ мастера</h3>

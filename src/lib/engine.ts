@@ -87,6 +87,8 @@ export interface LuckyReroll {
 export interface RestResult {
   kind: RestKind;
   characters: { id: string; name: string; restored: string[] }[];
+  /** Длительный отдых выплатил журнал опыта: строка начисления. */
+  xp: string | null;
 }
 
 export interface Scene {
@@ -226,6 +228,11 @@ export function rollDice(count: number, sides: number): Promise<ExprRoll> {
   return call<ExprRoll>("roll_expression", { expression: `${count}d${sides}`, critical: false });
 }
 
+/** Спокойное начало новой кампании: ходов мастера во вступлении (0 — выключить). */
+export function setOpeningTurns(turns: number): Promise<void> {
+  return call<void>("set_opening_turns", { turns });
+}
+
 /** Итог броска игрока этого хода (движок посчитал по листу); `null` — броска не было. */
 export function playerRoll(): Promise<string | null> {
   return call<string | null>("player_roll");
@@ -241,6 +248,8 @@ export interface ExpectedRoll {
   /** Сколько бросков за раз (лучи, мультиатака); 0 и 1 — один. */
   count: number;
   level: number;
+  /** Цель атаки или урона героя («Арбалетчик»); пусто — не названа. */
+  target?: string;
 }
 
 export function expectedRoll(): Promise<ExpectedRoll | null> {

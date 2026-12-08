@@ -20,6 +20,8 @@ export interface GamePrefs {
   musicInBackground: boolean;
   /** Озвучка мастера дочитывает в фоне (музыка при этом приглушена); иначе — пауза. */
   ttsInBackground: boolean;
+  /** Начало новой кампании: спокойное (погружение, зацепки) или сразу в дело. */
+  calmOpening: boolean;
 }
 
 export const DEFAULT_GAME_PREFS: GamePrefs = {
@@ -31,6 +33,7 @@ export const DEFAULT_GAME_PREFS: GamePrefs = {
   confirmUndo: true,
   musicInBackground: false,
   ttsInBackground: true,
+  calmOpening: true,
 };
 
 const KEY = "dnd.game";
