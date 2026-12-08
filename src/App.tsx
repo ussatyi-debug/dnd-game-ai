@@ -555,7 +555,8 @@ export default function App() {
             : m,
         ),
       );
-      if (turn.actions.length > 0) refresh().catch(() => undefined);
+      // Броски пула тоже меняют лист: урон после попадания движок записывает сам, без команд (09.12.2026).
+      if (turn.actions.length > 0 || turn.rolls.length > 0) refresh().catch(() => undefined);
     },
     [refresh],
   );
