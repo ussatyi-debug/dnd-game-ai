@@ -98,7 +98,7 @@ pub use spellcasting::{
     Preparation, Progression, RestorerView, ScrollStack, ScrollView, SlotRef, SlotRestoreOutcome,
     SlotRestorer, SlotView, SpellEntry, SpellbookView, Spellcasting, PACT_SLOTS_ID,
 };
-pub use spells::{all_spells, class_list, spell, SpellClass, SpellMeta};
+pub use spells::{all_spells, class_list, heals, spell, SpellClass, SpellMeta};
 pub use tasks::CompanionTask;
 pub use treasury::{
     gp, Asset, AssetKind, Copper, Entry, EntrySource, EntryView, Location, NewEntry, Treasury,

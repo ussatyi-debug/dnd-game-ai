@@ -518,6 +518,10 @@ pub(crate) fn hero_roll_at(session: &Session, what: &str, level: u8) -> Result<S
             )
         })?;
         let level = if level > 0 { level.max(meta.level) } else { default_level };
+        // «урон: Лечение ран» — всё равно лечение (0.11.2: движок списал «урон» лечения с
+        // противника).
+        let heal = heal || dnd_engine::heals(meta.id);
+        let kind = if heal { "лечение" } else { "урон" };
         let (dice, mut bonus) = spell_dice(meta, level, c.level());
         // «2d8 + мод» в механике каталога — модификатор заклинательной характеристики (0.11.2).
         if meta.mech.contains("+ мод") {

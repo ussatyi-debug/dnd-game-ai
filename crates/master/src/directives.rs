@@ -992,6 +992,14 @@ fn run(session: &mut Session, cmd: &Value) -> Result<String, String> {
             // 6 против КД 15, а мастер списал 4 хита).
             // Команды по подписанным броскам урона уже проверены по их атакующему ("roll":true).
             let from_roll = cmd.get("roll").and_then(Value::as_bool) == Some(true);
+            // Лечение по броску игрока движок уже записал (0.11.2: «Лечение ран» — двойное).
+            if let HpChange::Heal(n) = change {
+                if session.hero_heal_already_applied(&character, n) {
+                    return Ok(format!(
+                        "ничего не изменилось: лечение {n} уже записано движком по броску игрока"
+                    ));
+                }
+            }
             if matches!(change, HpChange::Damage(_)) && !from_roll {
                 let name =
                     session.character(&character).map(|c| c.name.clone()).unwrap_or_default();

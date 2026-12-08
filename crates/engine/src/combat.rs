@@ -373,12 +373,21 @@ impl Session {
         let total = i64::from(roll.total());
         let named = self.expected_roll.as_ref().map(|e| e.target.trim().to_string());
         let mut damage = None;
+        let mut healed = None;
         let note = if label.starts_with("кость хит") {
             // Кость хитов (0.11.2): тратится одна, хиты растут на итог.
             Some(match self.spend_hit_die(&hero_id, 0, total) {
-                Ok(line) => format!("{line} — записано движком, команду hp не присылай"),
+                Ok(line) => {
+                    healed = Some((hero_id.clone(), u32::try_from(total.max(0)).unwrap_or(0)));
+                    format!("{line} — записано движком, команду hp не присылай")
+                }
                 Err(e) => e.to_string(),
             })
+        } else if label.starts_with("лечен") {
+            let (line, member) =
+                self.apply_hero_heal(&hero_id, named.as_deref().unwrap_or(""), total);
+            healed = member;
+            Some(line)
         } else if label.starts_with("спасбросок от смерт") {
             let natural = roll.natural().map(i64::from).unwrap_or(total);
             Some(match self.death_save(&hero_id, natural) {
@@ -463,6 +472,7 @@ impl Session {
             key,
             note: note.clone(),
             damage,
+            heal: healed,
         });
         note
     }
@@ -528,6 +538,66 @@ impl Session {
             out.push(format!("{name} — {value}"));
         }
         out
+    }
+
+    /// Лечение заклинанием героя по броску игрока (0.11.2): цель — названная в объявлении
+    /// броска (член отряда или участник боя), иначе сам герой. Хиты отряда движок меняет сам;
+    /// у участника боя не из отряда — уменьшает урон.
+    fn apply_hero_heal(
+        &mut self,
+        hero_id: &str,
+        named: &str,
+        total: i64,
+    ) -> (String, Option<(String, u32)>) {
+        let amount = u32::try_from(total.max(0)).unwrap_or(0);
+        if amount == 0 {
+            return ("Лечение 0 — хиты не меняются".into(), None);
+        }
+        let key = fold(named);
+        let member = if key.is_empty() {
+            Some(hero_id.to_string())
+        } else {
+            self.party
+                .iter()
+                .find(|c| {
+                    let n = fold(&c.name);
+                    n == key || n.split_whitespace().next() == key.split_whitespace().next()
+                })
+                .map(|c| c.id.clone())
+        };
+        if let Some(id) = member {
+            return match self.change_hp(&id, crate::master_ops::HpChange::Heal(amount)) {
+                Ok(hp) => {
+                    let name = self.character(&id).map(|c| c.name.clone()).unwrap_or_default();
+                    (
+                        format!(
+                            "Лечение {amount} записано движком: {name} — хиты {}/{} (команду hp не присылай)",
+                            hp.current, hp.max
+                        ),
+                        Some((id, amount)),
+                    )
+                }
+                Err(e) => (e.to_string(), None),
+            };
+        }
+        if let Some(combat) = self.combat.as_mut() {
+            if let Some(i) = combat.find(named) {
+                let f = &mut combat.fighters[i];
+                f.damage = f.damage.saturating_sub(amount);
+                let line = format!("{}: лечение {amount} — урон {}", f.name, f.damage);
+                combat.push_log(line.clone());
+                return (format!("Лечение записано движком: {line}"), None);
+            }
+        }
+        (format!("Лечение {amount}: «{named}» не из отряда — хиты NPC движок не ведёт"), None)
+    }
+
+    /// Лечение члена отряда, уже записанное движком по броску игрока в этом ходу.
+    pub fn hero_heal_already_applied(&self, id: &str, amount: u32) -> bool {
+        self.hero_roll_applied.as_ref().is_some_and(|d| {
+            d.turn == self.master_turn
+                && d.heal.as_ref().is_some_and(|(h, n)| h == id && *n == amount)
+        })
     }
 
     /// Постоянный урон атаки героя без куба («1+1 дробящий» у безоружного удара) по подписи
@@ -1554,6 +1624,27 @@ mod tests {
         assert!(note.contains("кость хитов"), "{note}");
         assert_eq!(s.character(&id).unwrap().profile.hit_dice[0].current, before - 1);
         assert_eq!(s.character(&id).unwrap().hit_points.current, 11);
+    }
+
+    #[test]
+    fn healing_roll_heals_the_hero_not_the_foe() {
+        let mut s = session();
+        let id = s.party().iter().find(|c| c.kind == CharacterKind::Player).unwrap().id.clone();
+        s.start_combat(vec![foe("Бандит", 11)], false, &[]).unwrap();
+        hero_roll(&mut s, "атака: Безоружный удар", true, 19, 3);
+        s.apply_hero_roll();
+        let max = s.character(&id).unwrap().hit_points.max;
+        s.change_hp(&id, crate::master_ops::HpChange::Damage(max * 3)).unwrap();
+        s.change_hp(&id, crate::master_ops::HpChange::Heal(5)).unwrap();
+        let before_foe =
+            s.combat().unwrap().fighters[s.combat().unwrap().find("Бандит").unwrap()].damage;
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        hero_roll(&mut s, "лечение: Лечение ран (1 круг)", false, 10, 7);
+        let note = s.apply_hero_roll().unwrap();
+        assert!(note.contains("Лечение 17"), "{note}");
+        assert_eq!(s.character(&id).unwrap().hit_points.current, 22);
+        let c = s.combat().unwrap();
+        assert_eq!(c.fighters[c.find("Бандит").unwrap()].damage, before_foe);
     }
 
     #[test]

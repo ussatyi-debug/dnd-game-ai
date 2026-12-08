@@ -108,7 +108,25 @@ pub fn all_spells() -> &'static [SpellMeta] {
 
 /// Заклинание по ID.
 pub fn spell(id: &str) -> Option<&'static SpellMeta> {
-    SPELLS.binary_search_by(|s| s.id.cmp(id)).ok().map(|i| &SPELLS[i])
+    let find = |key: &str| SPELLS.binary_search_by(|s| s.id.cmp(key)).ok().map(|i| &SPELLS[i]);
+    // «cure_wounds» вместо «cure-wounds» (0.11.2: отказ «неизвестное заклинание»).
+    find(id).or_else(|| id.contains('_').then(|| find(&id.replace('_', "-"))).flatten())
+}
+
+/// Заклинание лечит хиты (бросок «урон: Лечение ран» — на самом деле лечение, 0.11.2).
+pub fn heals(id: &str) -> bool {
+    matches!(
+        id,
+        "cure-wounds"
+            | "healing-word"
+            | "mass-cure-wounds"
+            | "mass-healing-word"
+            | "prayer-of-healing"
+            | "heal"
+            | "mass-heal"
+            | "regenerate"
+            | "goodberry"
+    )
 }
 
 /// Базовый список класса.
