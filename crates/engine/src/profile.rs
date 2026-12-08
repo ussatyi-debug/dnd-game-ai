@@ -260,6 +260,11 @@ pub struct Profile {
     /// (сэр Никис: +5 на 12 уровне — решение владельца 4–5). `None` — по таблице.
     #[cfg_attr(feature = "serde", serde(default))]
     pub proficiency_override: Option<i32>,
+    /// Спасброски от смерти на 0 хитов: успехи и провалы (0–3) — счёт ведёт движок (0.11.2).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub death_successes: u8,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub death_failures: u8,
 }
 
 /// Строка спасброска.
@@ -332,6 +337,9 @@ pub struct SheetDetails {
     pub attunement_note: String,
     pub conditions: Vec<String>,
     pub exhaustion: u8,
+    /// Спасброски от смерти на 0 хитов: успехи и провалы (0.11.2).
+    pub death_successes: u8,
+    pub death_failures: u8,
     pub notes: Vec<String>,
     /// Поля, изменённые игроком (ключи правок).
     pub edited: Vec<String>,
@@ -481,6 +489,17 @@ impl Character {
     }
 
     /// Полный лист с вычисленными значениями.
+    /// Атаки листа и безоружный удар, который есть у каждого героя и спутника (0.11.2: мастер
+    /// объявил бросок «атака: Безоружный удар» — отказ «нет атаки», урон 2 не записан).
+    pub fn attacks_with_unarmed(&self) -> Vec<Attack> {
+        let mut out = self.profile.attacks.clone();
+        let has = out.iter().any(|a| a.name.to_lowercase().contains("безоруж"));
+        if !has && self.kind != crate::character::CharacterKind::Familiar {
+            out.push(unarmed_strike());
+        }
+        out
+    }
+
     pub fn details(&self) -> SheetDetails {
         let p = &self.profile;
         let skills = self.skills();
@@ -503,13 +522,15 @@ impl Character {
             initiative_breakdown,
             armor_class_breakdown: p.armor_class_breakdown.clone(),
             hit_dice: p.hit_dice.clone(),
-            attacks: p.attacks.iter().map(|a| self.attack_line(a)).collect(),
+            attacks: self.attacks_with_unarmed().iter().map(|a| self.attack_line(a)).collect(),
             features: p.features.clone(),
             proficiencies: p.proficiencies.clone(),
             attunement: p.attunement.clone(),
             attunement_note: p.attunement_note.clone(),
             conditions: p.conditions.clone(),
             exhaustion: p.exhaustion,
+            death_successes: p.death_successes,
+            death_failures: p.death_failures,
             notes: p.notes.clone(),
             edited: self.edited_keys(),
             raw_attacks: p.attacks.clone(),
@@ -544,6 +565,28 @@ impl Character {
         }
     }
 }
+
+/// Безоружный удар по правилам 2024 года: Сила + мастерство, урон 1 + Сила дробящий, без куба.
+pub fn unarmed_strike() -> Attack {
+    Attack {
+        name: UNARMED.into(),
+        ability: Some(Ability::Strength),
+        caster_id: None,
+        proficient: Some(true),
+        magic: 0,
+        damage_dice: "1".into(),
+        damage_type: "дробящий".into(),
+        add_ability_to_damage: true,
+        damage_bonus: 0,
+        extra: String::new(),
+        range: "5 фт".into(),
+        notes: "есть у каждого".into(),
+        save: None,
+    }
+}
+
+/// Название безоружного удара в листе.
+pub const UNARMED: &str = "Безоружный удар";
 
 #[cfg(test)]
 mod tests {
@@ -596,8 +639,11 @@ mod tests {
         assert!(dagger.damage.starts_with("1d4+4"));
         let blast = nikis.attacks.iter().find(|a| a.name.starts_with("Мистический")).unwrap();
         assert_eq!(blast.to_hit, 9);
-        // Арбалет и пистоль — в Кольце Теневого Хранилища, не в атаках (решение владельца 3).
-        assert_eq!(nikis.attacks.len(), 3);
+        // Арбалет и пистоль — в Кольце Теневого Хранилища, не в атаках (решение владельца 3);
+        // безоружный удар есть у каждого (0.11.2).
+        assert_eq!(nikis.attacks.len(), 4);
+        let fist = nikis.attacks.iter().find(|a| a.name == UNARMED).unwrap();
+        assert!(fist.damage.starts_with("1"), "{}", fist.damage);
         let corvus = member("npc.corvus").details();
         assert_eq!(corvus.attacks[0].to_hit, 9);
         assert!(corvus.attacks[0].damage.starts_with("1d8+5"));

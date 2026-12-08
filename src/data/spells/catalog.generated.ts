@@ -399,7 +399,7 @@ export const SPELLS: SpellData[] = [
   ],
   "source": "srd",
   "sourceNote": "SRD 5.2.1",
-  "mech": "Действие; атака заклинанием; спасбросок Силы; 5d8, 4d6; выше круга: 2d8, 2d6"
+  "mech": "Действие; атака заклинанием; спасбросок Силы; 5d8, 4d6; + мод; выше круга: 2d8, 2d6"
  },
  {
   "id": "arcane-lock",
@@ -448,7 +448,7 @@ export const SPELLS: SpellData[] = [
   "higher": [],
   "source": "srd",
   "sourceNote": "SRD 5.2.1",
-  "mech": "Действие; атака заклинанием; 4d12"
+  "mech": "Действие; атака заклинанием; 4d12; + мод"
  },
  {
   "id": "arcane-vigor",
@@ -1831,7 +1831,7 @@ export const SPELLS: SpellData[] = [
   ],
   "source": "srd",
   "sourceNote": "SRD 5.2.1",
-  "mech": "Действие; спасбросок Ловкости; 4d12, 6d12; выше круга: 1d12"
+  "mech": "Действие; спасбросок Ловкости; 4d12, 6d12; + мод; выше круга: 1d12"
  },
  {
   "id": "conjure-elemental",
@@ -1884,7 +1884,7 @@ export const SPELLS: SpellData[] = [
   ],
   "source": "srd",
   "sourceNote": "SRD 5.2.1",
-  "mech": "Действие; атака заклинанием; 3d12; выше круга: 1d12"
+  "mech": "Действие; атака заклинанием; 3d12; + мод; выше круга: 1d12"
  },
  {
   "id": "conjure-minor-elementals",
@@ -2353,7 +2353,7 @@ export const SPELLS: SpellData[] = [
   "higher": [],
   "source": "srd",
   "sourceNote": "SRD 5.2.1",
-  "mech": "Действие; 2d8"
+  "mech": "Действие; 2d8; + мод; выше круга: 2d8"
  },
  {
   "id": "dancing-lights",
@@ -3052,7 +3052,7 @@ export const SPELLS: SpellData[] = [
   "higher": [],
   "source": "srd",
   "sourceNote": "SRD 5.2.1",
-  "mech": "Бонусное действие; спасбросок Ловкости; 3d6, 1d6"
+  "mech": "Бонусное действие; спасбросок Ловкости; 3d6, 1d6; выше круга: 1d6"
  },
  {
   "id": "dream",
@@ -3913,7 +3913,7 @@ export const SPELLS: SpellData[] = [
   ],
   "source": "srd",
   "sourceNote": "SRD 5.2.1",
-  "mech": "Бонусное действие; атака заклинанием; 3d6; выше круга: 1d6"
+  "mech": "Бонусное действие; атака заклинанием; 3d6; + мод; выше круга: 1d6"
  },
  {
   "id": "flame-strike",
@@ -4926,7 +4926,7 @@ export const SPELLS: SpellData[] = [
   ],
   "source": "srd",
   "sourceNote": "SRD 5.2.1",
-  "mech": "Бонусное действие; 2d4; выше круга: 2d4"
+  "mech": "Бонусное действие; 2d4; + мод; выше круга: 2d4"
  },
  {
   "id": "heat-metal",
@@ -6166,7 +6166,7 @@ export const SPELLS: SpellData[] = [
   ],
   "source": "srd",
   "sourceNote": "SRD 5.2.1",
-  "mech": "Действие; 5d8; выше круга: 1d8"
+  "mech": "Действие; 5d8; + мод; выше круга: 1d8"
  },
  {
   "id": "mass-heal",
@@ -6215,7 +6215,7 @@ export const SPELLS: SpellData[] = [
   ],
   "source": "srd",
   "sourceNote": "SRD 5.2.1",
-  "mech": "Бонусное действие; 2d4; выше круга: 1d4"
+  "mech": "Бонусное действие; 2d4; + мод; выше круга: 1d4"
  },
  {
   "id": "mass-suggestion",
@@ -7118,7 +7118,7 @@ export const SPELLS: SpellData[] = [
   "higher": [],
   "source": "srd",
   "sourceNote": "SRD 5.2.1",
-  "mech": "10 минут; 2d8, 1d8"
+  "mech": "10 минут; 2d8, 1d8; выше круга: 1d8"
  },
  {
   "id": "prestidigitation",
@@ -7523,7 +7523,7 @@ export const SPELLS: SpellData[] = [
   "higher": [],
   "source": "srd",
   "sourceNote": "SRD 5.2.1",
-  "mech": "Действие; атака заклинанием; 2d8, 1d8"
+  "mech": "Действие; атака заклинанием; 2d8, 1d8; выше круга: 1d8"
  },
  {
   "id": "regenerate",
@@ -8091,7 +8091,7 @@ export const SPELLS: SpellData[] = [
   "higher": [],
   "source": "srd",
   "sourceNote": "SRD 5.2.1",
-  "mech": "Действие; спасбросок Телосложения; 3d8, 1d8"
+  "mech": "Действие; спасбросок Телосложения; 3d8, 1d8; выше круга: 1d8"
  },
  {
   "id": "shield",
@@ -8606,7 +8606,7 @@ export const SPELLS: SpellData[] = [
   ],
   "source": "srd",
   "sourceNote": "SRD 5.2.1",
-  "mech": "Бонусное действие; 1d8; выше круга: 1d8"
+  "mech": "Бонусное действие; 1d8; + мод; выше круга: 1d8"
  },
  {
   "id": "staggering-smite",
@@ -9482,7 +9482,7 @@ export const SPELLS: SpellData[] = [
   "higher": [],
   "source": "srd",
   "sourceNote": "SRD 5.2.1",
-  "mech": "Действие; спасбросок Телосложения; 2d8, 1d8"
+  "mech": "Действие; спасбросок Телосложения; 2d8, 1d8; выше круга: 1d8"
  },
  {
   "id": "time-stop",

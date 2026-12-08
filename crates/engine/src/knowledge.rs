@@ -187,6 +187,10 @@ pub struct CustomCard {
     /// раскладывает карточки по группам, как встроенные. Пусто — интерфейс подберёт сам.
     #[cfg_attr(feature = "serde", serde(default))]
     pub group: Option<String>,
+    /// Место сцены, где карточка создана (0.11.2): без `group` землю подбирают по нему —
+    /// NPC храма Нижней Гавани попадает в землю Нижней Гавани, а не в «Прочие».
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub place: Option<String>,
 }
 
 /// Цель героя: что обещано, к какому сроку, из каких шагов состоит и как продвигается.
@@ -1021,6 +1025,7 @@ impl Session {
             } else {
                 None
             };
+            let place = self.place_name(&self.scene.location.clone());
             self.custom_cards.push(CustomCard {
                 id: id.clone(),
                 layer,
@@ -1042,6 +1047,7 @@ impl Session {
                     .map(str::trim)
                     .filter(|g| !g.is_empty())
                     .map(str::to_string),
+                place: Some(place).filter(|p| !p.is_empty()),
             });
             Ok((id, title, remarks))
         })();
@@ -1351,6 +1357,8 @@ impl Session {
 
     /// Рассказ хода: запомнить встреченных NPC без карточки игрока, чтобы напомнить мастеру.
     pub fn note_met_in_narration(&mut self, text: &str) {
+        // Рассказ хода — для объявления броска по словам на втором шаге (0.11.2).
+        self.turn_narration = text.to_string();
         for line in self.named_unknown(text) {
             if !self.met_unknown.iter().any(|(l, _)| *l == line) {
                 self.met_unknown.push((line, 0));
@@ -2098,6 +2106,7 @@ mod tests {
             goal: None,
             link: None,
             group: None,
+            place: None,
         });
         assert_eq!(s.repair_player_sections(), 3);
         assert_eq!(s.custom_cards()[1].section, "known");

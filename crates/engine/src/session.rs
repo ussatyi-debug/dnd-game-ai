@@ -317,7 +317,7 @@ pub struct ExpectedRoll {
 /// Состояние сессии.
 #[derive(Debug, Clone)]
 pub struct Session {
-    rng: Xoshiro256,
+    pub(crate) rng: Xoshiro256,
     pub(crate) scene: Scene,
     pub(crate) party: Vec<Character>,
     pub(crate) treasury: Treasury,
@@ -414,6 +414,12 @@ pub struct Session {
     /// Бросок героя, уже внесённый в бой в этом ходу мастера (номер хода, ключ броска, строка
     /// для мастера, урон по цели) — повтор запроса после сбоя связи не вносит его второй раз.
     pub(crate) hero_roll_applied: Option<HeroRollApplied>,
+    /// Атаки по участникам боя в этом и прошлом ходу мастера — урон после промаха движок не
+    /// списывает (0.11.2).
+    pub(crate) turn_attacks: Vec<crate::combat::AttackOutcome>,
+    /// Рассказ мастера текущего хода (двухшаговый ход: второй шаг присылает только команды, а
+    /// бросок, названный словами, движок ищет в рассказе — 0.11.2).
+    pub(crate) turn_narration: String,
     /// Длительный отдых в этом ходу мастера выплатил журнал опыта: (ход, опыт каждому).
     pub(crate) rest_xp: Option<(u64, u32)>,
     /// Спокойное начало кампании: сколько ходов мастера ещё идёт вступление (идёт в сохранение).
@@ -579,6 +585,8 @@ impl Session {
             chat_archive: Vec::new(),
             turn_start: None,
             hero_roll_applied: None,
+            turn_attacks: Vec::new(),
+            turn_narration: String::new(),
             rest_xp: None,
             opening_turns: 0,
         }
@@ -588,6 +596,11 @@ impl Session {
     /// навязанных заданий и сроков; `0` — выключить.
     pub fn set_opening_turns(&mut self, turns: u32) {
         self.opening_turns = turns.min(OPENING_TURNS);
+    }
+
+    /// Рассказ мастера текущего хода (до итога хода).
+    pub fn turn_narration(&self) -> &str {
+        &self.turn_narration
     }
 
     /// Напоминание мастеру о спокойном начале кампании (пока идут ходы вступления).

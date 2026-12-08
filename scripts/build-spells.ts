@@ -222,7 +222,12 @@ function mechOf(castingTime: string, desc: string[], higher: string[]): string {
   if (save) parts.push(`спасбросок ${save[1]}`);
   const dice = [...new Set(text.match(DICE) ?? [])].slice(0, 4);
   if (dice.length) parts.push(dice.join(", "));
-  const up = [...new Set(higher.join(" ").match(DICE) ?? [])].slice(0, 2);
+  // «1d8 + модификатор вашей заклинательной характеристики» — к кубам прибавляется модификатор
+  // (0.11.2: урон Духовного оружия и лечение Лечения ран считались без него).
+  if (dice.length && /\d+d\d+\s*(?:\+|плюс)\s*(?:ваш[а-яё]* )?модификатор[а-яё]* (?:ваш[а-яё]* )?заклинательн/i.test(text)) parts.push("+ мод");
+  // Усиление ячейкой бывает в самом описании («…увеличивается на 2d8 за каждый круг выше 1-го»).
+  const upText = higher.length ? higher.join(" ") : (/увеличива[а-яё]* на \d+d\d+ за кажд[^.]*/.exec(text)?.[0] ?? "");
+  const up = [...new Set(upText.match(DICE) ?? [])].slice(0, 2);
   if (up.length) parts.push(`выше круга: ${up.join(", ")}`);
   return parts.join("; ");
 }

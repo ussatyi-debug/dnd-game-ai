@@ -988,6 +988,20 @@ fn run(session: &mut Session, cmd: &Value) -> Result<String, String> {
             } else {
                 return Err("нужно поле «damage», «heal» или «temp»".into());
             };
+            // Урон члену отряда, по которому в этом ходу все атаки промахнулись (0.11.2: атака
+            // 6 против КД 15, а мастер списал 4 хита).
+            // Команды по подписанным броскам урона уже проверены по их атакующему ("roll":true).
+            let from_roll = cmd.get("roll").and_then(Value::as_bool) == Some(true);
+            if matches!(change, HpChange::Damage(_)) && !from_roll {
+                let name =
+                    session.character(&character).map(|c| c.name.clone()).unwrap_or_default();
+                if let Some(miss) = session.all_attacks_missed(&name, "") {
+                    return Err(format!(
+                        "урон не списан: {miss}. После промаха урона нет; урон от другого источника \
+— подписанным броском [[2d6 > {character} | урон: кто]]"
+                    ));
+                }
+            }
             engine(session.change_hp(&character, change))?;
             Ok(last_log(session))
         }
@@ -1130,9 +1144,15 @@ pub fn apply_directives(session: &mut Session, reply: &str) -> MasterTurn {
         session.note_met_in_narration(&text);
     }
     // Попросил бросок словами, а expect_roll не прислал — движок объявит его сам по тексту
-    // (0.11.1): игрок увидит, что и какими кубами бросать.
-    if session.expected_roll().is_none() && crate::rolls::asks_player_roll(&text) {
-        if let Some(what) = crate::ask::roll_named_in(session, &text) {
+    // (0.11.1): игрок увидит, что и какими кубами бросать. Во втором шаге двухшагового хода
+    // приходят только команды — тогда текст берётся из рассказа хода (0.11.2).
+    let story = if clean_reply(&text).trim().is_empty() {
+        session.turn_narration().to_string()
+    } else {
+        text.clone()
+    };
+    if session.expected_roll().is_none() && crate::rolls::asks_player_roll(&story) {
+        if let Some(what) = crate::ask::roll_named_in(session, &story) {
             let cmd = serde_json::json!({ "cmd": "expect_roll", "what": what });
             if let Ok(line) = crate::ask::expect_roll(session, &cmd) {
                 session.log(format!("{line} — объявлен движком по тексту мастера"));
@@ -1316,7 +1336,37 @@ fn run_blocks(session: &mut Session, blocks: &[String], skip_repeats: bool) -> V
             actions[index] = MasterAction { ok: true, summary, sample: None };
         }
     }
+    drop_stale_ammo_notes(session, &mut actions);
     actions
+}
+
+/// «⚔ В атаки добавлен: Лёгкий арбалет … — нет боеприпасов», а болты пришли следующей командой
+/// того же хода (0.11.2): пометку снимаем, если к концу хода боеприпасы есть.
+fn drop_stale_ammo_notes(session: &Session, actions: &mut [MasterAction]) {
+    use dnd_engine::weapons::NO_AMMO;
+    for action in actions.iter_mut().filter(|a| a.summary.contains(NO_AMMO)) {
+        let lines: Vec<String> = action
+            .summary
+            .lines()
+            .map(|line| {
+                let weapon = line
+                    .split_once("добавлен: ")
+                    .and_then(|(_, rest)| rest.split_once(" — "))
+                    .map(|(w, _)| w.trim().to_string());
+                let armed = weapon.is_some_and(|w| {
+                    session.party().iter().any(|c| {
+                        session.has_ammo(&c.id) && c.profile.attacks.iter().any(|a| a.name == w)
+                    })
+                });
+                if armed && line.ends_with(NO_AMMO) {
+                    line.trim_end_matches(NO_AMMO).to_string()
+                } else {
+                    line.to_string()
+                }
+            })
+            .collect();
+        action.summary = lines.join("\n");
+    }
 }
 
 /// Команда slot этого хода, которой потрачена такая ячейка героя и которую ещё не забрал cast.
@@ -1402,6 +1452,18 @@ mod tests {
 
     fn session() -> Session {
         Session::demo(Xoshiro256::from_seed(5))
+    }
+
+    #[test]
+    fn ammo_given_later_in_the_turn_clears_the_note() {
+        let mut s = session();
+        let turn = apply_directives(
+            &mut s,
+            "Торговец отдаёт арбалет и болты.\n```engine\n{\"cmd\":\"item\",\"character\":\"npc.gunther\",\"add\":\"Ручной арбалет\"}\n{\"cmd\":\"item\",\"character\":\"npc.gunther\",\"add\":\"Арбалетные болты\",\"quantity\":20}\n```",
+        );
+        let all: Vec<&str> = turn.actions.iter().map(|a| a.summary.as_str()).collect();
+        assert!(all.iter().any(|a| a.contains("Ручной арбалет")), "{all:?}");
+        assert!(!all.iter().any(|a| a.contains("нет боеприпасов")), "{all:?}");
     }
 
     #[test]

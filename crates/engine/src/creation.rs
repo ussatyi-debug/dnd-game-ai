@@ -382,7 +382,18 @@ pub fn build_hero(spec: &HeroSpec, location: &str) -> Result<Character, EngineEr
 
     let spellcasting =
         (!spec.casters.is_empty() || !spec.granted.is_empty()).then(|| Spellcasting {
-            casters: spec.casters.clone(),
+            // Всегда подготовленные (домен, клятва) в списке подготовки места не занимают
+            // (0.11.2: у Брама 3 из 6 мест ушли на заклинания домена).
+            casters: spec
+                .casters
+                .iter()
+                .cloned()
+                .map(|mut c| {
+                    let always = c.always.clone();
+                    c.prepared.retain(|id| !always.contains(id));
+                    c
+                })
+                .collect(),
             granted: spec.granted.clone(),
             scrolls: Vec::new(),
             restorers: Vec::new(),

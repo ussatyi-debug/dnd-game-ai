@@ -175,6 +175,7 @@ impl Session {
         // мастер не прислал или движок её не узнал — старая сводка тянула бы мастера в прошлое.
         let turn = self.master_turn;
         self.master_turn += 1;
+        self.turn_narration.clear();
         self.turn_start = None;
         // Вне игры (исправление места по просьбе игрока) сводку не трогаем: мир стоит.
         if self.scene_jump_turn == Some(turn)
@@ -293,6 +294,7 @@ impl Session {
         }
         let c = self.character_mut(id)?;
         let name = c.name.clone();
+        let was_down = c.hit_points.current == 0;
         let result = (|| {
             let hp = &mut c.hit_points;
             let text = match change {
@@ -301,10 +303,26 @@ impl Session {
                     let absorbed = n.min(hp.temporary);
                     hp.temporary -= absorbed;
                     hp.current = hp.current.saturating_sub(n - absorbed);
+                    // Урон на 0 хитов — провал спасброска от смерти (0.11.2).
+                    if was_down && n > absorbed {
+                        c.profile.death_failures = (c.profile.death_failures + 1).min(3);
+                        return Ok((
+                            c.hit_points,
+                            format!(
+                                "урон {n} на 0 хитов — провал спасброска от смерти ({})",
+                                death_line(&c.profile)
+                            ),
+                        ));
+                    }
                     format!("урон {n}")
                 }
                 HpChange::Heal(n) => {
                     hp.current = (hp.current + n).min(hp.max);
+                    // Лечение поднимает с 0 хитов: счёт спасбросков от смерти сброшен.
+                    if was_down {
+                        c.profile.death_successes = 0;
+                        c.profile.death_failures = 0;
+                    }
                     format!("лечение {n}")
                 }
                 HpChange::Temporary(n) => {
@@ -327,6 +345,83 @@ impl Session {
             || format!("хиты, {name}"),
         )
         .map(|(hp, _)| hp)
+    }
+
+    /// Спасбросок от смерти героя или спутника на 0 хитов (0.11.2): `natural` — значение d20.
+    /// 10+ — успех, ниже — провал; 1 — два провала; 20 — 1 хит и в сознании. Три успеха —
+    /// стабилен, три провала — смерть (мастеру строка, решает он).
+    pub fn death_save(&mut self, id: &str, natural: i64) -> Result<String, EngineError> {
+        let c = self.character_mut(id)?;
+        if c.hit_points.current > 0 {
+            return Err(EngineError::Combat(format!(
+                "{}: хиты {} — спасбросок от смерти не нужен",
+                c.name, c.hit_points.current
+            )));
+        }
+        let p = &mut c.profile;
+        let outcome = match natural {
+            20 => {
+                c.hit_points.current = 1;
+                p.death_successes = 0;
+                p.death_failures = 0;
+                p.conditions.retain(|x| !x.to_lowercase().contains("без сознания"));
+                "натуральная 20 — 1 хит, в сознании".to_string()
+            }
+            1 => {
+                p.death_failures = (p.death_failures + 2).min(3);
+                "натуральная 1 — два провала".to_string()
+            }
+            n if n >= 10 => {
+                p.death_successes = (p.death_successes + 1).min(3);
+                format!("{n} — успех")
+            }
+            n => {
+                p.death_failures = (p.death_failures + 1).min(3);
+                format!("{n} — провал")
+            }
+        };
+        let mut line = format!("{}: спасбросок от смерти {outcome}", c.name);
+        if c.hit_points.current == 0 {
+            line.push_str(&format!(" ({})", death_line(&c.profile)));
+            if c.profile.death_successes >= 3 {
+                c.profile.death_successes = 0;
+                c.profile.death_failures = 0;
+                line.push_str(" — стабилен: без сознания, но больше не бросает");
+            } else if c.profile.death_failures >= 3 {
+                line.push_str(" — три провала: смерть по правилам (решение за мастером)");
+            }
+        }
+        self.log(line.clone());
+        Ok(line)
+    }
+
+    /// Кость хитов на коротком отдыхе по броску игрока (0.11.2: мастер лечил словами, а кости
+    /// не тратились): одна кость `die` (0 — первая с запасом) уходит, хиты растут на `total`
+    /// (куб + ТЕЛ, не меньше 0).
+    pub fn spend_hit_die(&mut self, id: &str, die: u32, total: i64) -> Result<String, EngineError> {
+        let c = self.character_mut(id)?;
+        let name = c.name.clone();
+        let Some(dice) =
+            c.profile.hit_dice.iter_mut().find(|d| d.current > 0 && (die == 0 || d.die == die))
+        else {
+            return Err(EngineError::Combat(format!("у {name} не осталось костей хитов")));
+        };
+        dice.current -= 1;
+        let left = format!("{}/{} d{}", dice.current, dice.total, dice.die);
+        let heal = u32::try_from(total.max(0)).unwrap_or(0);
+        let hp = &mut c.hit_points;
+        let was_down = hp.current == 0;
+        hp.current = (hp.current + heal).min(hp.max);
+        if was_down && heal > 0 {
+            c.profile.death_successes = 0;
+            c.profile.death_failures = 0;
+        }
+        let line = format!(
+            "{name}: кость хитов — лечение {heal} → хиты {}, костей хитов {left}",
+            hp_line(c.hit_points)
+        );
+        self.log(line.clone());
+        Ok(line)
     }
 
     /// Трата (`delta` < 0) или восстановление (`delta` > 0) ресурса по ID или названию.
@@ -945,7 +1040,12 @@ impl Session {
             RestKind::Long => "Длительный отдых",
         };
         let restored: usize = result.characters.iter().map(|c| c.restored.len()).sum();
-        self.log(format!("{label}: восстановлено ресурсов — {restored}"));
+        // «— 0» читалось как ошибка (0.11.2).
+        if restored == 0 {
+            self.log(format!("{label}: ресурсы и так полны"));
+        } else {
+            self.log(format!("{label}: восстановлено ресурсов — {restored}"));
+        }
         let lines = result
             .characters
             .into_iter()
@@ -983,6 +1083,11 @@ fn price_text(mut cost: Copper) -> String {
     } else {
         parts.join(" ")
     }
+}
+
+/// «успехи 2, провалы 1».
+pub(crate) fn death_line(p: &crate::profile::Profile) -> String {
+    format!("успехи {}, провалы {}", p.death_successes, p.death_failures)
 }
 
 #[cfg(test)]

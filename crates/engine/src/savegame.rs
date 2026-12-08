@@ -60,6 +60,11 @@ pub struct SavedProfile {
     /// Опыт (с 0.9.8; у героев своей кампании — ещё и в листе кампании).
     #[cfg_attr(feature = "serde", serde(default))]
     pub xp: Option<u32>,
+    /// Спасброски от смерти: успехи, провалы (0.11.2).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub death_successes: u8,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub death_failures: u8,
 }
 
 /// Персонаж в файле: только то, что меняется в игре (лишние поля файла не читаются).
@@ -208,7 +213,9 @@ pub(crate) fn apply_character(c: &mut Character, saved: SavedCharacter, report: 
                         unknown.join(", ")
                     ));
                 }
-                caster.prepared = known;
+                // Всегда подготовленные — не в списке подготовки (0.11.2): место освобождается.
+                caster.prepared =
+                    known.into_iter().filter(|id| !caster.always.contains(id)).collect();
             }
         }
         let (scrolls, unknown): (Vec<ScrollStack>, Vec<ScrollStack>) =
@@ -228,6 +235,8 @@ pub(crate) fn apply_character(c: &mut Character, saved: SavedCharacter, report: 
         Some(p) => {
             c.profile.conditions = p.conditions;
             c.profile.exhaustion = p.exhaustion.min(6);
+            c.profile.death_successes = p.death_successes.min(3);
+            c.profile.death_failures = p.death_failures.min(3);
             if let Some(xp) = p.xp {
                 c.profile.xp = Some(xp);
             }
@@ -400,6 +409,8 @@ mod tests {
                         exhaustion: c.profile.exhaustion,
                         hit_dice: c.profile.hit_dice.clone(),
                         xp: c.profile.xp,
+                        death_successes: c.profile.death_successes,
+                        death_failures: c.profile.death_failures,
                     }),
                     inventory: Some(c.inventory.clone()),
                     edits: c.edits.clone(),

@@ -371,6 +371,7 @@ pub(crate) fn nikis_profile() -> Profile {
             SPELL_CRIT.into(),
         ],
         proficiency_override: Some(5),
+        ..Profile::default()
     }
 }
 

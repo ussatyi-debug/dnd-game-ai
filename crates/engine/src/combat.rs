@@ -172,6 +172,17 @@ pub struct InitiativeEntry {
     pub value: i64,
 }
 
+/// Атака по участнику боя в ходу мастера: попала ли (урон после промаха не списывается).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttackOutcome {
+    pub turn: u64,
+    /// Атакующий (строчными, ё → е).
+    pub actor: String,
+    pub target: String,
+    pub hit: bool,
+    pub line: String,
+}
+
 /// Текущий бой.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -196,6 +207,10 @@ pub struct Combat {
     /// Черновой бой: открыт броском «инициатива:» без команды combat — ждёт состава.
     #[cfg_attr(feature = "serde", serde(default))]
     pub draft: bool,
+    /// Последний спасбросок противника: (имя, ход мастера) — цель урона заклинания героя без
+    /// названной цели (0.11.2: урон «Священного пламени» ушёл тому, кого бил «Духовным оружием»).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub last_foe_save: Option<(String, u64)>,
 }
 
 /// Бюджет опыта на персонажа по таблице сложности боя 2024 года (уровни 1–20):
@@ -343,12 +358,11 @@ impl Session {
     /// запроса в том же ходу (сбой связи) бросок второй раз не вносит.
     pub fn apply_hero_roll(&mut self) -> Option<String> {
         let roll = self.turn_ask.roll.clone()?;
-        let hero = self
+        let (hero_id, hero) = self
             .party
             .iter()
-            .find(|c| c.kind == crate::character::CharacterKind::Player)?
-            .name
-            .clone();
+            .find(|c| c.kind == crate::character::CharacterKind::Player)
+            .map(|c| (c.id.clone(), c.name.clone()))?;
         let key = format!("{}|{:?}|{:?}", roll.label, roll.dice, roll.each);
         if let Some(done) = self.hero_roll_applied.as_ref() {
             if done.turn == self.master_turn && done.key == key {
@@ -359,30 +373,74 @@ impl Session {
         let total = i64::from(roll.total());
         let named = self.expected_roll.as_ref().map(|e| e.target.trim().to_string());
         let mut damage = None;
-        let note = if label.starts_with("инициатив") {
+        let note = if label.starts_with("кость хит") {
+            // Кость хитов (0.11.2): тратится одна, хиты растут на итог.
+            Some(match self.spend_hit_die(&hero_id, 0, total) {
+                Ok(line) => format!("{line} — записано движком, команду hp не присылай"),
+                Err(e) => e.to_string(),
+            })
+        } else if label.starts_with("спасбросок от смерт") {
+            let natural = roll.natural().map(i64::from).unwrap_or(total);
+            Some(match self.death_save(&hero_id, natural) {
+                Ok(line) => format!("{line} — записано движком"),
+                Err(e) => e.to_string(),
+            })
+        } else if label.starts_with("инициатив") {
             let fresh = self.initiative_of(&hero).is_none();
             self.note_initiative(&hero, total);
-            fresh.then(|| format!("Инициатива {hero}: {total} — записана в очередь боя"))
+            let foes = if fresh { self.roll_missing_initiative() } else { Vec::new() };
+            fresh.then(|| {
+                let mut line = format!("Инициатива {hero}: {total} — записана в очередь боя");
+                if !foes.is_empty() {
+                    line.push_str(&format!(
+                        "; инициатива остальных брошена движком (d20 без модификатора): {} — \
+не перебрасывай, ходы по очереди [ИНИЦИАТИВА БОЯ]",
+                        foes.join(", ")
+                    ));
+                }
+                line
+            })
         } else if self.combat.is_some() && (label.starts_with("атак") || label.starts_with("урон"))
         {
-            let target = self.hero_target(&hero, named.as_deref().unwrap_or(""));
+            let target =
+                self.hero_target(&hero, named.as_deref().unwrap_or(""), label.starts_with("урон"));
             let line = format!("{hero} — {}: {total}", roll.label);
             if label.starts_with("атак") {
                 target.as_ref().and_then(|t| {
                     self.note_combat_roll(CombatRollKind::Attack, &hero, t, total, &line);
-                    let combat = self.combat.as_ref()?;
-                    let f = &combat.fighters[combat.find(t)?];
-                    let ac = f.ac?;
-                    let natural = roll.natural();
-                    let hit = natural != Some(1) && (natural == Some(20) || total >= i64::from(ac));
-                    Some(format!(
-                        "Атака {hero} по цели {}: {total} против КД {ac} — {}",
-                        f.name,
-                        if hit { "попадание" } else { "промах" }
-                    ))
+                    let (hit, ac) = self.attack_hits(t, total, roll.natural())?;
+                    let outcome = if hit { "попадание" } else { "промах" };
+                    let text = format!("Атака {hero} по цели {t}: {total} против КД {ac} — {outcome}");
+                    self.note_attack_outcome(&hero, t, hit, &text);
+                    if !hit {
+                        return Some(format!("{text}: урон не бросается"));
+                    }
+                    // Урон без куба (безоружный удар: 1 + СИЛ) движок списывает сам (0.11.2).
+                    let fixed = self.hero_fixed_damage(&roll.label);
+                    Some(match fixed {
+                        Some(n) => {
+                            let dline = format!("{hero} — урон: {n}");
+                            let report =
+                                self.note_combat_roll(CombatRollKind::Damage, &hero, t, n, &dline);
+                            damage = Some((t.clone(), n));
+                            format!(
+                                "{text}; урон {n} (без куба) записан движком: {} — урон не проси и не присылай",
+                                report.unwrap_or_else(|| format!("{t}: урон {n}"))
+                            )
+                        }
+                        None => text,
+                    })
                 })
             } else {
+                // Атака героя — в прошлом ходу мастера, урон — в этом.
+                let since = self.master_turn.saturating_sub(1);
+                let missed =
+                    target.as_deref().and_then(|t| self.attacks_missed_since(t, &hero, since));
                 match target {
+                    Some(_) if missed.is_some() => Some(format!(
+                        "Урон {hero} не записан: {} — урона нет",
+                        missed.unwrap_or_default()
+                    )),
                     Some(t) => {
                         let report =
                             self.note_combat_roll(CombatRollKind::Damage, &hero, &t, total, &line);
@@ -409,11 +467,22 @@ impl Session {
         note
     }
 
-    /// Цель героя: названная, последняя его цель в бою или единственный противник в строю.
-    fn hero_target(&self, hero: &str, named: &str) -> Option<String> {
+    /// Цель героя: названная; для урона — противник, бросивший спасбросок в этом или прошлом
+    /// ходу (урон заклинания со спасброском); последняя цель атаки героя; единственный
+    /// противник в строю.
+    fn hero_target(&self, hero: &str, named: &str, damage: bool) -> Option<String> {
         let combat = self.combat.as_ref()?;
         if !named.is_empty() {
             return combat.find(named).map(|i| combat.fighters[i].name.clone());
+        }
+        if damage {
+            if let Some((name, turn)) = &combat.last_foe_save {
+                if turn + 1 >= self.master_turn {
+                    if let Some(i) = combat.find(name) {
+                        return Some(combat.fighters[i].name.clone());
+                    }
+                }
+            }
         }
         if let Some(l) = combat.links.iter().find(|l| fold(&l.actor) == fold(hero)) {
             if let Some(i) = combat.find(&l.target) {
@@ -429,6 +498,121 @@ impl Session {
             .filter(|f| matches!(f.status, FighterStatus::Active | FighterStatus::Surrendered))
             .collect();
         (foes.len() == 1).then(|| foes[0].name.clone())
+    }
+
+    /// Инициатива участников боя, у которых её нет, когда герой уже бросил свою (0.11.2: мастер
+    /// назвал очередь «11, 3» без бросков). d20 без модификатора: ЛОВ противников движок не
+    /// знает; застигнутый врасплох — с помехой, скрытый — с преимуществом. Строки «имя — N».
+    fn roll_missing_initiative(&mut self) -> Vec<String> {
+        let Some(combat) = self.combat.as_ref() else { return Vec::new() };
+        let missing: Vec<(String, bool, bool)> = combat
+            .fighters
+            .iter()
+            .filter(|f| f.status == FighterStatus::Active && f.party_id.is_empty())
+            .filter(|f| self.initiative_of(&f.name).is_none())
+            .map(|f| (f.name.clone(), f.surprised, f.hidden))
+            .collect();
+        let mut out = Vec::new();
+        for (name, surprised, hidden) in missing {
+            let mut d20 = || i64::from(crate::rng::DiceRng::roll_die(&mut self.rng, 20));
+            let (a, b) = (d20(), d20());
+            let value = match (surprised, hidden) {
+                (true, false) => a.min(b),
+                (false, true) => a.max(b),
+                _ => a,
+            };
+            self.note_initiative(&name, value);
+            if let Some(c) = self.combat.as_mut() {
+                c.push_log(format!("{name} — инициатива: {value} (брошена движком)"));
+            }
+            out.push(format!("{name} — {value}"));
+        }
+        out
+    }
+
+    /// Постоянный урон атаки героя без куба («1+1 дробящий» у безоружного удара) по подписи
+    /// броска «атака: Безоружный удар».
+    fn hero_fixed_damage(&self, label: &str) -> Option<i64> {
+        let name = fold(label.split_once(':').map_or(label, |(_, n)| n).trim());
+        let hero = self.party.iter().find(|c| c.kind == CharacterKind::Player)?;
+        let attack = hero
+            .attacks_with_unarmed()
+            .into_iter()
+            .find(|a| !name.is_empty() && fold(&a.name).contains(&name))?;
+        let line = hero.attack_line(&attack);
+        let head = line.damage.split_whitespace().next()?;
+        if head.contains(['d', 'D', 'к', 'д']) {
+            return None;
+        }
+        let mut sum = 0i64;
+        for part in head.replace('-', "+-").split('+').filter(|p| !p.is_empty()) {
+            sum += part.parse::<i64>().ok()?;
+        }
+        Some(sum.max(1))
+    }
+
+    /// Противник бросил спасбросок в этом ходу мастера.
+    pub fn foe_saved_this_turn(&self) -> bool {
+        self.combat
+            .as_ref()
+            .and_then(|c| c.last_foe_save.as_ref())
+            .is_some_and(|(_, turn)| *turn == self.master_turn)
+    }
+
+    /// Попала ли атака по участнику боя: (попала, КД цели). `None` — КД цели неизвестен.
+    /// Натуральная 20 — всегда попадание, 1 — всегда промах.
+    pub fn attack_hits(
+        &self,
+        target: &str,
+        total: i64,
+        natural: Option<i32>,
+    ) -> Option<(bool, i32)> {
+        let combat = self.combat.as_ref()?;
+        let ac = combat.find(target).and_then(|i| combat.fighters[i].ac)?;
+        let hit = natural != Some(1) && (natural == Some(20) || total >= i64::from(ac));
+        Some((hit, ac))
+    }
+
+    /// Атака по участнику боя в этом ходу мастера (0.11.2): урон по цели после промаха того же
+    /// атакующего движок не списывает.
+    pub fn note_attack_outcome(&mut self, actor: &str, target: &str, hit: bool, line: &str) {
+        let turn = self.master_turn;
+        let Some(name) =
+            self.combat.as_ref().and_then(|c| c.find(target).map(|i| c.fighters[i].name.clone()))
+        else {
+            return;
+        };
+        // Хранятся этот и прошлый ход: урон героя приходит ходом позже его атаки.
+        self.turn_attacks.retain(|a| a.turn + 1 >= turn);
+        self.turn_attacks.push(AttackOutcome {
+            turn,
+            actor: fold(actor),
+            target: name,
+            hit,
+            line: line.trim().to_string(),
+        });
+    }
+
+    /// Атаки по цели в этом ходу мастера (атакующего `actor`, пустой — любого) все
+    /// промахнулись — строка последнего промаха; попала хоть одна или атак не было — `None`.
+    pub fn all_attacks_missed(&self, target: &str, actor: &str) -> Option<String> {
+        self.attacks_missed_since(target, actor, self.master_turn)
+    }
+
+    fn attacks_missed_since(&self, target: &str, actor: &str, since: u64) -> Option<String> {
+        let combat = self.combat.as_ref()?;
+        let name = combat.find(target).map(|i| combat.fighters[i].name.clone())?;
+        let actor = fold(actor);
+        let on: Vec<&AttackOutcome> = self
+            .turn_attacks
+            .iter()
+            .filter(|a| a.turn >= since && a.target == name)
+            .filter(|a| actor.is_empty() || a.actor == actor)
+            .collect();
+        if on.is_empty() || on.iter().any(|a| a.hit) {
+            return None;
+        }
+        on.last().map(|a| a.line.clone())
     }
 
     /// Подписанный бросок урона героя, который движок уже внёс по броску игрока в этом ходу
@@ -816,7 +1000,22 @@ impl Session {
     ) -> Option<String> {
         let duplicate =
             kind == CombatRollKind::Damage && self.hero_damage_already_applied(actor, total);
+        let turn = self.master_turn;
+        let hero_acts = self.party.iter().any(|c| {
+            c.kind == crate::character::CharacterKind::Player && fold(&c.name) == fold(actor)
+        });
         let combat = self.combat.as_mut()?;
+        // Спасбросок противника — цель урона заклинания героя; атака героя — новая цель.
+        if kind == CombatRollKind::Save {
+            if let Some(i) = combat.find(actor) {
+                if combat.fighters[i].side == Side::Foe {
+                    combat.last_foe_save = Some((combat.fighters[i].name.clone(), turn));
+                }
+            }
+        }
+        if kind == CombatRollKind::Attack && hero_acts {
+            combat.last_foe_save = None;
+        }
         let mut report = None;
         let target = match (kind, target.trim()) {
             // Урон без цели — по последней цели атакующего.
@@ -1036,6 +1235,12 @@ impl Session {
                 line.push_str(&format!(" — игроку: «{}»", f.health_word()));
             } else if let Some(p) = self.party.iter().find(|p| p.id == f.party_id) {
                 line.push_str(&format!(", хиты {}/{}", p.hit_points.current, p.hit_points.max));
+                if p.hit_points.current == 0 {
+                    line.push_str(&format!(
+                        " — на 0 хитов, спасброски от смерти: {} (expect_roll «спасбросок от смерти» в начале его хода)",
+                        crate::master_ops::death_line(&p.profile)
+                    ));
+                }
             }
             if f.status != FighterStatus::Active {
                 line.push_str(&format!(" — {}", f.status.label()));
@@ -1309,6 +1514,106 @@ mod tests {
         s.commit_master_turn(s.checkpoint(), Vec::new());
         let note = s.apply_hero_roll().unwrap();
         assert!(note.contains("Вор"), "{note}");
+    }
+
+    #[test]
+    fn foes_without_initiative_get_it_with_the_hero() {
+        let mut s = session();
+        s.start_combat(vec![foe("Бандит", 10), foe("Вор", 10)], false, &[]).unwrap();
+        hero_roll(&mut s, "Инициатива", true, 14, 3);
+        let note = s.apply_hero_roll().unwrap();
+        assert!(note.contains("брошена движком"), "{note}");
+        assert!(s.initiative_of("Бандит").is_some() && s.initiative_of("Вор").is_some());
+        assert_eq!(s.initiative_order().len(), 3);
+    }
+
+    #[test]
+    fn death_saves_and_hit_dice_are_counted() {
+        let mut s = session();
+        let id = s.party().iter().find(|c| c.kind == CharacterKind::Player).unwrap().id.clone();
+        let max = s.character(&id).unwrap().hit_points.max;
+        s.change_hp(&id, crate::master_ops::HpChange::Damage(max * 3)).unwrap();
+        hero_roll(&mut s, "спасбросок от смерти", true, 12, 0);
+        let first = s.apply_hero_roll();
+        assert!(first.as_deref().unwrap_or("").contains("успех"), "{first:?}");
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        hero_roll(&mut s, "спасбросок от смерти", true, 1, 0);
+        assert!(s.apply_hero_roll().unwrap().contains("два провала"));
+        assert_eq!(s.character(&id).unwrap().profile.death_failures, 2);
+        // Урон на 0 хитов — ещё провал: третий.
+        s.change_hp(&id, crate::master_ops::HpChange::Damage(3)).unwrap();
+        assert_eq!(s.character(&id).unwrap().profile.death_failures, 3);
+        // Лечение сбрасывает счёт.
+        s.change_hp(&id, crate::master_ops::HpChange::Heal(4)).unwrap();
+        assert_eq!(s.character(&id).unwrap().profile.death_failures, 0);
+        // Кость хитов: тратится одна, хиты растут.
+        let before = s.character(&id).unwrap().profile.hit_dice[0].current;
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        hero_roll(&mut s, "кость хитов", false, 5, 2);
+        let note = s.apply_hero_roll().unwrap();
+        assert!(note.contains("кость хитов"), "{note}");
+        assert_eq!(s.character(&id).unwrap().profile.hit_dice[0].current, before - 1);
+        assert_eq!(s.character(&id).unwrap().hit_points.current, 11);
+    }
+
+    #[test]
+    fn unarmed_hit_deals_fixed_damage() {
+        let mut s = session();
+        s.start_combat(vec![foe("Бандит", 11)], false, &[]).unwrap();
+        hero_roll(&mut s, "атака: Безоружный удар", true, 19, 3);
+        let note = s.apply_hero_roll().unwrap();
+        assert!(note.contains("без куба"), "{note}");
+        let c = s.combat().unwrap();
+        assert!(c.fighters[c.find("Бандит").unwrap()].damage >= 1);
+    }
+
+    #[test]
+    fn missed_hero_attack_blocks_its_damage() {
+        let mut s = session();
+        s.start_combat(vec![foe("Арбалетчик", 32)], false, &[]).unwrap();
+        hero_roll(&mut s, "атака: Кинжал", true, 2, 5);
+        let miss = s.apply_hero_roll().unwrap();
+        assert!(miss.contains("промах"), "{miss}");
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        hero_roll(&mut s, "урон: Кинжал", false, 3, 3);
+        let note = s.apply_hero_roll().unwrap();
+        assert!(note.contains("не записан"), "{note}");
+        let c = s.combat().unwrap();
+        assert_eq!(c.fighters[c.find("Арбалетчик").unwrap()].damage, 0);
+    }
+
+    #[test]
+    fn foe_misses_are_remembered_per_attacker() {
+        let mut s = session();
+        let hero = hero_name(&s);
+        s.start_combat(vec![foe("Жилистый", 32), foe("Губа", 32)], false, &[]).unwrap();
+        let ac = s.party().iter().find(|c| c.name == hero).unwrap().armor_class;
+        let (hit, _) = s.attack_hits(&hero, i64::from(ac) - 1, Some(5)).unwrap();
+        assert!(!hit);
+        s.note_attack_outcome("Жилистый", &hero, false, "атака Жилистого — промах");
+        assert!(s.all_attacks_missed(&hero, "").is_some());
+        assert!(s.all_attacks_missed(&hero, "Губа").is_none());
+        s.note_attack_outcome("Губа", &hero, true, "атака Губы — попадание");
+        assert!(s.all_attacks_missed(&hero, "").is_none());
+        // Натуральная 20 попадает всегда.
+        assert!(s.attack_hits(&hero, 3, Some(20)).unwrap().0);
+    }
+
+    #[test]
+    fn spell_damage_follows_the_foe_that_saved() {
+        let mut s = session();
+        let hero = hero_name(&s);
+        s.start_combat(vec![foe("Жилистый", 32), foe("Губа", 32)], false, &[]).unwrap();
+        // Духовное оружие по Жилистому, потом Губа бросил спасбросок от Священного пламени.
+        s.note_combat_roll(CombatRollKind::Attack, &hero, "Жилистый", 17, "атака");
+        s.note_combat_roll(CombatRollKind::Save, "Губа", "", 3, "Губа — спасбросок ЛОВ: 3");
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        hero_roll(&mut s, "урон: Священное пламя", false, 8, 0);
+        let note = s.apply_hero_roll().unwrap();
+        assert!(note.contains("Губа"), "{note}");
+        let c = s.combat().unwrap();
+        assert_eq!(c.fighters[c.find("Губа").unwrap()].damage, 8);
+        assert_eq!(c.fighters[c.find("Жилистый").unwrap()].damage, 0);
     }
 
     #[test]

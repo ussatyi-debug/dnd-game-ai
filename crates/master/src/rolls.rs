@@ -120,10 +120,7 @@ fn check_modifier(
     }
     if let Some(name) = check_l.strip_prefix("attack:") {
         let name = name.trim();
-        let attack = d
-            .attacks
-            .iter()
-            .find(|a| a.name.to_lowercase().contains(name))
+        let attack = attack_named(&d.attacks, name)
             .ok_or_else(|| format!("у {} нет атаки «{name}»", c.name))?;
         if attack.save_dc.is_some() {
             return Err(format!("«{}» — спасбросок цели, а не бросок атаки", attack.name));
@@ -158,6 +155,39 @@ pub(crate) struct SheetRoll {
 
 fn fold(text: &str) -> String {
     text.trim().to_lowercase().replace('ё', "е")
+}
+
+/// Атака листа по названию в заявке (0.11.2): ё = е; подстрокой («кинжал» → «Кинжал Ники»);
+/// по началам слов («арбалетом» → «Лёгкий арбалет», «булавой» → «Булава»); «кулак», «удар
+/// кулаком» — безоружный удар.
+pub(crate) fn attack_named<'a>(
+    attacks: &'a [dnd_engine::AttackLine],
+    name: &str,
+) -> Option<&'a dnd_engine::AttackLine> {
+    let q = fold(name);
+    if q.is_empty() {
+        return None;
+    }
+    if let Some(a) = attacks.iter().find(|a| fold(&a.name).contains(&q)) {
+        return Some(a);
+    }
+    if q.contains("кулак") || q.contains("безоруж") {
+        return attacks.iter().find(|a| fold(&a.name).contains("безоруж"));
+    }
+    let words: Vec<String> = q
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 4)
+        // Четыре буквы: «клинком» → «клин» (у «клинок» беглая гласная).
+        .map(|w| w.chars().take(4).collect())
+        .collect();
+    if words.is_empty() {
+        return None;
+    }
+    attacks.iter().find(|a| {
+        let own: Vec<String> =
+            fold(&a.name).split(|c: char| !c.is_alphanumeric()).map(str::to_string).collect();
+        words.iter().all(|w| own.iter().any(|o| o.starts_with(w.as_str())))
+    })
 }
 
 /// Начало слова-навыка: «внимательность» → «внимательнос», «магия» → «маги».
@@ -296,38 +326,63 @@ fn circle_in(what: &str) -> (String, u8) {
 }
 
 /// Заклинание героя по названию или id (заговоры, готовые, книга, дарованные): заклинание,
-/// бонус атаки заклинанием и круг по умолчанию (магия договора — круг ячеек договора).
+/// бонус атаки заклинанием, круг по умолчанию (магия договора — круг ячеек договора) и
+/// модификатор заклинательной характеристики.
 fn hero_spell(
     c: &dnd_engine::Character,
     name: &str,
-) -> Option<(&'static dnd_engine::SpellMeta, i32, u8)> {
+) -> Option<(&'static dnd_engine::SpellMeta, i32, u8, i32)> {
     let name = fold(name);
     if name.chars().count() < 3 {
         return None;
     }
     let book = c.spellbook()?;
     let pact = c.spellcasting.as_ref().map(|s| s.pact_level()).unwrap_or(0);
-    let mut known: Vec<(String, String, i32, u8)> = Vec::new();
+    let mut known: Vec<(String, String, i32, u8, i32)> = Vec::new();
     for caster in &book.casters {
         let is_pact = caster.progression == dnd_engine::Progression::Pact;
+        let ability = c.abilities.modifier(caster.ability);
         for e in caster.cantrips.iter().chain(&caster.spells).chain(&caster.spellbook) {
             let level = if is_pact && e.level > 0 { pact.max(e.level) } else { e.level };
-            known.push((e.id.clone(), fold(&e.name), caster.attack_bonus, level));
+            known.push((e.id.clone(), fold(&e.name), caster.attack_bonus, level, ability));
         }
     }
-    let bonus = book.casters.iter().map(|c| c.attack_bonus).max().unwrap_or(0);
+    let best = book.casters.iter().max_by_key(|c| c.attack_bonus);
+    let bonus = best.map(|c| c.attack_bonus).unwrap_or(0);
+    let ability = best.map(|k| c.abilities.modifier(k.ability)).unwrap_or(0);
     for g in &book.granted {
         known.push((
             g.spell.id.clone(),
             fold(&g.spell.name),
             bonus,
             g.cast_level.max(g.spell.level),
+            ability,
         ));
     }
-    let hit = known.iter().find(|(id, n, _, _)| *id == name || *n == name).or_else(|| {
-        known.iter().find(|(_, n, _, _)| n.contains(&name) || name.contains(n.as_str()))
+    let hit = known.iter().find(|(id, n, ..)| *id == name || *n == name).or_else(|| {
+        known.iter().find(|(_, n, ..)| n.contains(&name) || name.contains(n.as_str()))
     })?;
-    Some((dnd_engine::spell(&hit.0)?, hit.2, hit.3))
+    Some((dnd_engine::spell(&hit.0)?, hit.2, hit.3, hit.4))
+}
+
+/// Заклинание героя со спасброском цели по полю what («урон: Священное пламя») — название и
+/// характеристика спасброска из механики каталога.
+pub(crate) fn hero_save_spell(session: &Session, what: &str) -> Option<(String, String)> {
+    let (id, _) = hero(session)?;
+    let c = session.character(&id).ok()?;
+    let w = fold(what);
+    let name = w.strip_prefix("урон")?.trim_start_matches([':', ' ']);
+    let name = circle_in(name).0;
+    let (meta, ..) = hero_spell(c, name.trim())?;
+    let save = meta.mech.split(';').map(str::trim).find_map(|p| p.strip_prefix("спасбросок "))?;
+    Some((meta.name.to_string(), save.to_string()))
+}
+
+/// Прибавка к лечению заклинанием от умений героя: «Ученик жизни» (Домен жизни) — 2 + круг
+/// ячейки.
+fn healing_bonus(c: &dnd_engine::Character, level: u8) -> Option<(i32, &'static str)> {
+    let disciple = c.profile.features.iter().any(|f| fold(&f.name).starts_with("ученик жизни"));
+    (disciple && level > 0).then(|| (2 + i32::from(level), "Ученик жизни"))
 }
 
 /// Кубы заклинания по механике каталога («Действие; спасбросок Ловкости; 8d6; выше круга: 1d6»)
@@ -383,7 +438,8 @@ fn spell_dice(meta: &dnd_engine::SpellMeta, level: u8, hero_level: u32) -> (Stri
 /// Бросок героя, как [`hero_roll`], с кругом ячейки для заклинания (0 — по листу).
 pub(crate) fn hero_roll_at(session: &Session, what: &str, level: u8) -> Result<SheetRoll, String> {
     const HELP: &str = "what — навык («Внимательность»), «спасбросок ЛОВ», характеристика \
-(«Сила»), «инициатива», «атака: <оружие или заклинание>», «урон: <оружие или заклинание>»";
+(«Сила»), «инициатива», «атака: <оружие или заклинание>», «урон: <оружие или заклинание>», «спасбросок от смерти», \
+«кость хитов»";
     let (id, _) = hero(session).ok_or("в отряде нет героя игрока")?;
     // Цель после стрелки («атака: Кинжал → Арбалетчик») — не часть названия атаки.
     let (what, _) = crate::ask::split_target(what);
@@ -416,17 +472,37 @@ pub(crate) fn hero_roll_at(session: &Session, what: &str, level: u8) -> Result<S
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .collect();
+    // Спасбросок от смерти и кость хитов (0.11.2) — счёт и лечение ведёт движок.
+    if w.contains("смерт") && (w.starts_with("спас") || w.starts_with("смерт")) {
+        return Ok(SheetRoll {
+            label: "спасбросок от смерти".into(),
+            modifier: 0,
+            d20: true,
+            dice: String::new(),
+        });
+    }
+    if w.starts_with("кост") && w.contains("хит") {
+        let c = session.character(&id).map_err(|e| e.to_string())?;
+        let dice = c
+            .profile
+            .hit_dice
+            .iter()
+            .find(|d| d.current > 0)
+            .ok_or_else(|| format!("у {} не осталось костей хитов", c.name))?;
+        return Ok(SheetRoll {
+            label: "кость хитов".into(),
+            modifier: c.abilities.modifier(dnd_engine::Ability::Constitution),
+            d20: false,
+            dice: format!("1d{}", dice.die),
+        });
+    }
     let heal = w.starts_with("лечен");
     if w.starts_with("урон") || w.starts_with("damage:") || heal {
         let name = after(&w);
         let c = session.character(&id).map_err(|e| e.to_string())?;
         let kind = if heal { "лечение" } else { "урон" };
-        if let Some(attack) = c
-            .details()
-            .attacks
-            .into_iter()
-            .find(|a| !name.is_empty() && fold(&a.name).contains(&name))
-        {
+        let details = c.details();
+        if let Some(attack) = attack_named(&details.attacks, &name).cloned() {
             let (dice, bonus) = damage_parts(&attack.damage);
             return Ok(SheetRoll {
                 label: format!("{kind}: {}", attack.name),
@@ -435,14 +511,23 @@ pub(crate) fn hero_roll_at(session: &Session, what: &str, level: u8) -> Result<S
                 dice,
             });
         }
-        let (meta, _, default_level) = hero_spell(c, &name).ok_or_else(|| {
+        let (meta, _, default_level, ability) = hero_spell(c, &name).ok_or_else(|| {
             format!(
                 "у {} нет атаки или заклинания «{name}»: {kind}: <оружие или заклинание из листа>",
                 c.name
             )
         })?;
         let level = if level > 0 { level.max(meta.level) } else { default_level };
-        let (dice, bonus) = spell_dice(meta, level, c.level());
+        let (dice, mut bonus) = spell_dice(meta, level, c.level());
+        // «2d8 + мод» в механике каталога — модификатор заклинательной характеристики (0.11.2).
+        if meta.mech.contains("+ мод") {
+            bonus += ability;
+        }
+        if heal {
+            if let Some((extra, _)) = healing_bonus(c, level.max(meta.level)) {
+                bonus += extra;
+            }
+        }
         let circle = if meta.level > 0 { format!(" ({level} круг)") } else { String::new() };
         return Ok(SheetRoll {
             label: format!("{kind}: {}{circle}", meta.name),
@@ -455,7 +540,7 @@ pub(crate) fn hero_roll_at(session: &Session, what: &str, level: u8) -> Result<S
         let name = after(&w);
         if let Err(weapon) = check_modifier(session, &id, &format!("attack:{name}")) {
             let c = session.character(&id).map_err(|e| e.to_string())?;
-            let (meta, bonus, _) = hero_spell(c, &name).ok_or(weapon)?;
+            let (meta, bonus, _, _) = hero_spell(c, &name).ok_or(weapon)?;
             return Ok(SheetRoll {
                 label: format!("атака: {}", meta.name),
                 modifier: bonus,
@@ -991,7 +1076,12 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
                     .unwrap_or_else(|| t.to_string()),
                 None => l.target.clone(),
             };
-            let line = format!("{} — {}: {value}", l.actor, label.unwrap_or(""));
+            // Урон: «Брам — урон: 2» (цель допишет журнал боя), а не «Брам — урон: Брам: 2».
+            let line = if l.kind == CombatRollKind::Damage {
+                format!("{} — урон: {value}", l.actor)
+            } else {
+                format!("{} — {}: {value}", l.actor, label.unwrap_or(""))
+            };
             session.note_master_roll(&line);
             session.note_combat_roll(l.kind, &l.actor, &target_name, value, &line);
             continue;
@@ -1051,17 +1141,38 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
             roll.groups.iter().find(|g| g.sides == 20).and_then(|g| g.values.first().copied());
         let member = target.and_then(|t| find_character(session, t).ok());
         let actor = parsed.as_ref().map(|l| l.actor.clone()).filter(|a| !a.is_empty());
-        let who = match (&member, target) {
+        // Цель броска: член отряда, «> цель» или цель из подписи («атака: Вор → Брам»).
+        let target_name = match (&member, target) {
             (Some(id), _) => session.character(id).map_or_else(|_| id.clone(), |c| c.name.clone()),
             (None, Some(t)) => t.to_string(),
-            (None, None) => actor.unwrap_or_else(|| "Мастер".to_string()),
+            (None, None) => parsed.as_ref().map(|l| l.target.clone()).unwrap_or_default(),
         };
-        let what = match (label, hidden, target.is_some()) {
-            (Some(l), true, _) => format!("тайный бросок, {l}"),
-            (Some(l), false, _) => l.to_string(),
-            (None, true, _) => "тайный бросок".into(),
-            (None, false, true) => "урон".into(),
-            (None, false, false) => "бросок".into(),
+        let damage = parsed.as_ref().is_some_and(|l| l.kind == CombatRollKind::Damage);
+        let (who, what) = match (&actor, damage) {
+            // Урон — от бьющего к цели (0.11.2): «Жилистый — урон → Брам», а не «Брам — урон:
+            // Жилистый».
+            (Some(a), true) => {
+                let to = if target_name.is_empty() || fold(&target_name) == fold(a) {
+                    "урон".to_string()
+                } else {
+                    format!("урон → {target_name}")
+                };
+                (a.clone(), if hidden { format!("тайный бросок, {to}") } else { to })
+            }
+            _ => {
+                let who = match (&member, target) {
+                    (Some(_), _) | (None, Some(_)) => target_name.clone(),
+                    (None, None) => actor.clone().unwrap_or_else(|| "Мастер".to_string()),
+                };
+                let what = match (label, hidden, target.is_some()) {
+                    (Some(l), true, _) => format!("тайный бросок, {l}"),
+                    (Some(l), false, _) => l.to_string(),
+                    (None, true, _) => "тайный бросок".into(),
+                    (None, false, true) => "урон".into(),
+                    (None, false, false) => "бросок".into(),
+                };
+                (who, what)
+            }
         };
         let values: Vec<String> = dice.iter().map(u32::to_string).collect();
         let mut line = format!(
@@ -1079,18 +1190,45 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
                 " ⚠ атакующий недееспособен по заметкам боя — не действует и не реагирует",
             );
         }
-        if let Some(l) = parsed.as_ref() {
-            let target_name = match (&member, target) {
-                (Some(id), _) => {
-                    session.character(id).map_or_else(|_| id.clone(), |c| c.name.clone())
-                }
-                (None, Some(t)) => t.to_string(),
-                (None, None) => l.target.clone(),
-            };
+        // Попадание или промах — по КД цели сразу (0.11.2: урон по Браму после атаки 6 против
+        // КД 15).
+        if parsed.as_ref().is_some_and(|l| l.kind == CombatRollKind::Attack)
+            && !target_name.is_empty()
+        {
+            let natural = d20.and_then(|v| i32::try_from(v).ok());
+            if let Some((hit, ac)) = session.attack_hits(&target_name, total, natural) {
+                line.push_str(&if hit {
+                    format!(" — попадание (КД {ac})")
+                } else {
+                    format!(" — промах ({total} против КД {ac})")
+                });
+                session.note_attack_outcome(
+                    actor.as_deref().unwrap_or(""),
+                    &target_name,
+                    hit,
+                    &line,
+                );
+            }
+        }
+        let missed = if damage && !target_name.is_empty() {
+            session.all_attacks_missed(&target_name, actor.as_deref().unwrap_or(""))
+        } else {
+            None
+        };
+        if let Some(miss) = &missed {
+            line.push_str(" ⚠ атака промахнулась — урон не списан");
+            session.log(format!("Урон не списан: {miss}"));
+            refused.push(format!(
+                "урон по {target_name} не списан: {miss}. После промаха урона нет — расскажи промах"
+            ));
+        }
+        if let Some(l) = parsed.as_ref().filter(|_| missed.is_none()) {
             session.note_combat_roll(l.kind, &l.actor, &target_name, total, &line);
         }
-        if let (Some(id), true, false) = (&member, apply_damage, hidden) {
-            commands.push(json!({ "cmd": "hp", "character": id, "damage": total }).to_string());
+        if let (Some(id), true, false, None) = (&member, apply_damage, hidden, &missed) {
+            commands.push(
+                json!({ "cmd": "hp", "character": id, "damage": total, "roll": true }).to_string(),
+            );
         }
         session.note_master_roll(&line);
         rolls.push(MasterRoll {
@@ -1300,9 +1438,15 @@ mod tests {
         assert_eq!(turn.rolls.len(), 3, "{:?}", turn.rolls);
         assert_eq!(turn.rolls[1].what, "атака: Арбалетчик → Никис");
         assert_eq!(turn.rolls[1].d20, Some(d20[1]));
-        assert_eq!(turn.rolls[2].who, s.character("pc.nikis").unwrap().name);
-        assert_eq!(turn.rolls[2].what, "урон: Арбалетчик");
-        assert!(turn.commands.contains("pc.nikis"));
+        // Урон — от бьющего к цели (0.11.2).
+        let nikis = s.character("pc.nikis").unwrap().clone();
+        assert_eq!(turn.rolls[2].who, "Арбалетчик");
+        assert_eq!(turn.rolls[2].what, format!("урон → {}", nikis.name));
+        // Промах по КД Никис — урон не списан (0.11.2).
+        let natural = i64::from(d20[1]);
+        let hit = natural != 1 && (natural == 20 || natural + 4 >= i64::from(nikis.armor_class));
+        assert_eq!(turn.commands.contains("pc.nikis"), hit, "{:?}", turn.rolls);
+        assert_eq!(turn.rolls[1].line.contains("промах"), !hit, "{}", turn.rolls[1].line);
         let top = if init > 13 {
             ("Арбалетчик".to_string(), init)
         } else {

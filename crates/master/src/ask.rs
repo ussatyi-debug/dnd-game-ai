@@ -750,6 +750,13 @@ pub(crate) fn roll_named_in(session: &Session, text: &str) -> Option<String> {
     if words.iter().any(|w| w.starts_with("инициатив")) {
         return ok("инициатива");
     }
+    if words.iter().any(|w| w.starts_with("смерт")) {
+        return ok("спасбросок от смерти");
+    }
+    if words.iter().any(|w| w.starts_with("кост")) && words.iter().any(|w| w.starts_with("хит"))
+    {
+        return ok("кость хитов");
+    }
     if let Some(i) = words.iter().position(|w| w.starts_with("спасброс")) {
         if let Some(a) = words[i + 1..].iter().find_map(|w| crate::rolls::ability_word(w)) {
             return ok(&format!("спасбросок {}", a.short_name()));
@@ -781,6 +788,16 @@ pub(crate) fn split_target(what: &str) -> (String, String) {
     for arrow in ["→", "->", "=>"] {
         if let Some((head, tail)) = what.split_once(arrow) {
             return (head.trim().to_string(), tail.trim().to_string());
+        }
+    }
+    // «атака: арбалетом по арбалетчику над дверью» (0.11.2) — цель после « по ».
+    let f = fold(what);
+    if f.starts_with("атак") || f.starts_with("урон") {
+        if let Some(i) = what.find(" по ") {
+            let (head, tail) = (&what[..i], &what[i + " по ".len()..]);
+            if !tail.trim().is_empty() {
+                return (head.trim().to_string(), tail.trim().to_string());
+            }
         }
     }
     (what.trim().to_string(), String::new())
@@ -841,7 +858,17 @@ pub fn expect_roll(session: &mut Session, cmd: &Value) -> Result<String, String>
         _ => "",
     };
     let aim = if target.is_empty() { String::new() } else { format!(" → {target}") };
-    let line = format!("Объявлен бросок игрока: {}{aim} ({kind}{times}{mode})", sheet.label);
+    let mut line = format!("Объявлен бросок игрока: {}{aim} ({kind}{times}{mode})", sheet.label);
+    // Урон заклинания со спасброском, а спасбросок цели в этом ходу не брошен (0.11.2: второе
+    // «Священное пламя» — «огонь накрывает его» без броска).
+    if session.in_combat() && !session.foe_saved_this_turn() {
+        if let Some((spell, save)) = crate::rolls::hero_save_spell(session, &what) {
+            line.push_str(&format!(
+                " ⚠ «{spell}» — спасбросок {save} цели, а его в этом ходу не было: сначала \
+[[1d20+мод | спасбросок {save}: цель]], урон — только при провале"
+            ));
+        }
+    }
     session.set_expected_roll(Some(roll));
     session.log(line.clone());
     Ok(line)
@@ -1134,6 +1161,28 @@ mod tests {
         assert_eq!((roll.each.clone(), roll.total()), (vec![11, 8, 8], 27));
         let roll = read(&s, "6d6: 6 + 4 + 6 + 4 + 3 + 3 = 26").roll.unwrap();
         assert_eq!(roll.each, vec![10, 10, 6]);
+    }
+
+    #[test]
+    fn expect_roll_understands_po_and_word_forms() {
+        let mut s = session();
+        s.start_combat(
+            vec![dnd_engine::NewFighter {
+                name: "Арбалетчик".into(), ..Default::default()
+            }],
+            false,
+            &[],
+        )
+        .unwrap();
+        let line = expect_roll(
+            &mut s,
+            &json!({"cmd":"expect_roll","what":"атака: клинком по арбалетчику"}),
+        )
+        .unwrap();
+        assert!(line.contains("Клинок") && line.contains("→ арбалетчику"), "{line}");
+        let fist = expect_roll(&mut s, &json!({"cmd":"expect_roll","what":"атака: удар кулаком"}))
+            .unwrap();
+        assert!(fist.contains("Безоружный удар"), "{fist}");
     }
 
     #[test]

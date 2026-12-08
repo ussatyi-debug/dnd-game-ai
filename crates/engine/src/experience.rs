@@ -131,6 +131,8 @@ fn dynamic_state(c: &Character) -> SavedCharacter {
             exhaustion: c.profile.exhaustion,
             hit_dice: c.profile.hit_dice.clone(),
             xp: c.profile.xp,
+            death_successes: c.profile.death_successes,
+            death_failures: c.profile.death_failures,
         }),
         inventory: Some(c.inventory.clone()),
         edits: c.edits.clone(),
@@ -500,6 +502,30 @@ impl Session {
                 if let Some(profile) = state.profile.as_mut() {
                     for dice in &mut profile.hit_dice {
                         dice.current = dice.current.saturating_add(1);
+                    }
+                }
+                // Прибавка ресурсов (новая ячейка, заряд) приходит заполненной, как хиты
+                // (0.11.2: ячейка 2 круга 2/3 после повышения).
+                if let Some(pools) = state.resources.as_mut() {
+                    for pool in pools.iter_mut() {
+                        let new_max =
+                            hero.resources().iter().find(|r| r.id() == pool.id).map(|r| r.max());
+                        let old_max =
+                            old.resources().iter().find(|r| r.id() == pool.id).map(|r| r.max());
+                        if let (Some(new), Some(was)) = (new_max, old_max) {
+                            pool.current = pool.current.saturating_add(new.saturating_sub(was));
+                        }
+                    }
+                }
+                // Подготовленные заклинания — из нового листа: выбор мастера создания на этом
+                // уровне (0.11.2: «Лечащее слово» терялось — переносился старый список).
+                if let (Some(saved), Some(new)) =
+                    (state.spellcasting.as_mut(), hero.spellcasting.as_ref())
+                {
+                    for k in &mut saved.casters {
+                        if let Some(c) = new.casters.iter().find(|c| c.id == k.id) {
+                            k.prepared = c.prepared.clone();
+                        }
                     }
                 }
                 let mut report = Vec::new();

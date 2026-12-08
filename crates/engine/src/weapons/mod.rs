@@ -61,9 +61,33 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Одно и то же слово в другой форме («копьё» — «копья», «короткий» — «короткие», «меч» —
+/// «мечи»): общее начало не короче 5 букв (у коротких слов — всё слово без последней буквы),
+/// окончания — не длиннее трёх букв.
+fn same_word(a: &str, b: &str) -> bool {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let common = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let need = 5.min(a.len().min(b.len()).saturating_sub(1)).max(2);
+    common >= need && a.len() - common <= 3 && b.len() - common <= 3
+}
+
+/// Название стоит в строке: из одного слова — точно (формы — через [`ALIASES`]: «цеп» не
+/// «цепь»), из нескольких — подряд, слово к слову в любой форме («метательные копья» →
+/// «Метательное копьё»).
+fn has_name(key: &[String], name: &[String]) -> bool {
+    match name.len() {
+        0 => false,
+        1 => key.contains(&name[0]),
+        n => key.windows(n).any(|win| win.iter().zip(name).all(|(k, n)| same_word(k, n))),
+    }
+}
+
 /// Другие названия оружия: основа слова → id. Основа совпадает с началом слова, к ней — не
-/// больше трёх букв окончания («кинжал», «кинжала», «ножи»).
+/// больше трёх букв окончания («кинжал», «кинжала», «ножи»). Основы через пробел — слова
+/// подряд («больш топор» — «большой топор»).
 const ALIASES: &[(&str, &str)] = &[
+    ("больш топор", "greataxe"),
+    ("шпаг", "scimitar"),
     ("кинжал", "dagger"),
     ("нож", "dagger"),
     ("стилет", "dagger"),
@@ -108,25 +132,28 @@ const AMMO: &[&str] = &["болт", "стрел", "пул", "снаряд", "д�
 /// Оружие из таблицы по названию предмета: точное название, название внутри («старый лёгкий
 /// арбалет»), затем другие названия («метательный нож» → кинжал).
 pub fn weapon_for(name: &str) -> WeaponMatch {
-    let key = words(name).join(" ");
-    if key.is_empty() || AMMO.iter().any(|a| key.split(' ').any(|w| w.starts_with(a))) {
+    let ws = words(name);
+    if ws.is_empty() || ws.iter().any(|w| AMMO.iter().any(|a| w.starts_with(a))) {
         return WeaponMatch::None;
     }
     let mut by_length: Vec<&'static WeaponRow> = table::WEAPONS.iter().collect();
     by_length.sort_by_key(|w| std::cmp::Reverse(w.name.chars().count()));
+    // Сначала названия из нескольких слов («метательное копьё» раньше «копья»).
     for w in by_length {
-        let n = words(w.name).join(" ");
-        if key == n || format!(" {key} ").contains(&format!(" {n} ")) {
+        if has_name(&ws, &words(w.name)) {
             return WeaponMatch::Found(w);
         }
     }
-    let ws = words(name);
-    for (stem, id) in ALIASES {
-        let hit = ws.iter().any(|w| {
-            w.starts_with(stem)
-                && w.chars().count() <= stem.chars().count() + 3
-                && !NOT_WEAPONS.contains(&w.as_str())
-        });
+    let stem_hit = |w: &String, stem: &str| {
+        w.starts_with(stem)
+            && w.chars().count() <= stem.chars().count() + 3
+            && !NOT_WEAPONS.contains(&w.as_str())
+    };
+    for (stems, id) in ALIASES {
+        let stems: Vec<&str> = stems.split(' ').collect();
+        let hit = ws
+            .windows(stems.len())
+            .any(|win| win.iter().zip(&stems).all(|(w, stem)| stem_hit(w, stem)));
         if hit {
             if let Some(w) = table::WEAPONS.iter().find(|w| w.id == *id) {
                 return WeaponMatch::Found(w);
@@ -167,6 +194,15 @@ pub fn weapon_stats(w: &WeaponRow) -> String {
 
 /// Пометка атаки, добавленной движком из инвентаря: по ней атака уходит вместе с оружием.
 pub const FROM_INVENTORY: &str = "из инвентаря";
+
+/// Хвост строки «⚔ В атаки добавлен…», когда боеприпасов нет.
+pub const NO_AMMO: &str = " — нет боеприпасов";
+
+fn holds_ammo(c: &Character) -> bool {
+    c.inventory.items.iter().any(|i| {
+        i.quantity > 0 && words(&i.name).iter().any(|w| AMMO.iter().any(|a| w.starts_with(a)))
+    })
+}
 
 /// Владеет ли персонаж оружием: по строкам владений листа («Простое оружие», «Простое и
 /// воинское оружие», «воинское со свойством «лёгкое»», названия отдельного оружия).
@@ -248,14 +284,12 @@ impl Session {
         if c.profile.attacks.iter().any(|a| fold(&a.name).contains(&wname)) {
             return Ok(Vec::new());
         }
-        let ammo = c.inventory.items.iter().any(|i| {
-            i.quantity > 0 && words(&i.name).iter().any(|w| AMMO.iter().any(|a| w.starts_with(a)))
-        });
+        let ammo = holds_ammo(c);
         let attack = attack_of(c, w);
         let line = c.attack_line(&attack);
         let prof = if attack.proficient == Some(true) { "" } else { " (без владения)" };
         let needs_ammo = w.properties.iter().any(|p| fold(p).starts_with("боеприпас"));
-        let ammo_note = if needs_ammo && !ammo { " — нет боеприпасов" } else { "" };
+        let ammo_note = if needs_ammo && !ammo { NO_AMMO } else { "" };
         let text = format!(
             "⚔ В атаки добавлен: {} — {:+}{prof}, {}{ammo_note}",
             w.name, line.to_hit, line.damage
@@ -265,9 +299,19 @@ impl Session {
         Ok(vec![text])
     }
 
-    /// Предмет ушёл из инвентаря: атаки, добавленные движком из инвентаря, без своего оружия —
-    /// убираются.
+    /// Есть ли у персонажа боеприпасы (болты, стрелы, пули…). Пометку «нет боеприпасов»
+    /// мастер-модуль снимает в конце хода, если болты пришли следующей командой (0.11.2).
+    pub fn has_ammo(&self, id: &str) -> bool {
+        self.party.iter().find(|c| c.id == id).is_some_and(holds_ammo)
+    }
+
+    /// Предмет ушёл из инвентаря: атаки без своего оружия убираются — и добавленные движком,
+    /// и вписанные вручную атаки известным оружием (решение 09.12.2026: булаву забрали —
+    /// «Булава» из атак уходит, иначе мастер видит её в листе и возвращает в рассказ).
     pub fn drop_missing_weapon_attacks(&mut self, id: &str) -> Result<Vec<String>, EngineError> {
+        // Ручные атаки — только в своей кампании: у героев «Дома Стрэндж» оружие в листе
+        // названо по-своему («Кинжал Ники»), а в инвентаре — иначе.
+        let own = self.campaign.is_some();
         let c = self.character_mut(id)?;
         let held: Vec<String> = c
             .inventory
@@ -283,7 +327,12 @@ impl Session {
             .profile
             .attacks
             .iter()
-            .filter(|a| a.notes.contains(FROM_INVENTORY) && !held.contains(&fold(&a.name)))
+            .filter(|a| a.caster_id.is_none() && a.save.is_none())
+            .filter(|a| own || a.notes.contains(FROM_INVENTORY))
+            .filter(|a| match weapon_for(&a.name) {
+                WeaponMatch::Found(w) => !held.contains(&fold(w.name)),
+                _ => false,
+            })
             .map(|a| a.name.clone())
             .collect();
         c.profile.attacks.retain(|a| !gone.contains(&a.name));
@@ -296,11 +345,15 @@ impl Session {
     }
 
     /// Загрузка сейва своей кампании: оружие в инвентаре без атаки — в атаки (до 0.11.1
-    /// подобранное оружие в атаки не попадало). «Дом Стрэндж» не трогаем: там у оружия свои
-    /// названия атак.
+    /// подобранное оружие в атаки не попадало), атака оружием, которого в инвентаре нет, — из
+    /// атак (0.11.2). «Дом Стрэндж» не трогаем: там у оружия свои названия атак.
     pub(crate) fn sync_weapon_attacks_on_load(&mut self) {
         if self.campaign.is_none() {
             return;
+        }
+        let ids: Vec<String> = self.party.iter().map(|c| c.id.clone()).collect();
+        for id in ids {
+            let _ = self.drop_missing_weapon_attacks(&id);
         }
         let items: Vec<(String, String)> = self
             .party
@@ -336,12 +389,42 @@ mod tests {
         assert_eq!(name("Лёгкий арбалет"), "light_crossbow");
         assert_eq!(name("Тяжёлый арбалет"), "heavy_crossbow");
         assert_eq!(name("Метательное копьё"), "javelin");
+        assert_eq!(name("Метательные копья — тяжелее дротика"), "javelin");
+        assert_eq!(name("Короткие мечи"), "shortsword");
+        assert_eq!(name("Длинным луком"), "longbow");
+        assert_eq!(name("Копья"), "spear");
+        assert_eq!(name("Шпага"), "scimitar");
         assert_eq!(name("Арбалет"), "?");
         assert_eq!(name("Болты для арбалета"), "-");
         assert_eq!(name("Ножны"), "-");
         assert_eq!(name("Набор для фальсификации"), "-");
         assert_eq!(armor_for("Кожаный доспех").unwrap().ac, 11);
         assert_eq!(armor_for("Проклёпанный кожаный доспех").unwrap().ac, 12);
+    }
+
+    /// Оружие из атак бестиария (`crates/master/src/bestiary.generated.rs`): подобранное у
+    /// врага оружие должно попасть в атаки героя.
+    #[test]
+    fn bestiary_weapons_are_known() {
+        for n in [
+            "Короткий меч",
+            "Копьё",
+            "Кинжал",
+            "Дубина",
+            "Булава",
+            "Шпага",
+            "Скимитар",
+            "Рапира",
+            "Длинный меч",
+            "Большой топор",
+            "Легкий арбалет",
+            "Длинный лук",
+            "Короткий лук",
+            "Ритуальный серп",
+            "Абиссальная глефа",
+        ] {
+            assert!(matches!(weapon_for(n), WeaponMatch::Found(_)), "{n}");
+        }
     }
 
     #[test]
@@ -365,6 +448,25 @@ mod tests {
         // Общее слово — просьба уточнить вид.
         let lines = s.weapon_attack_for_item(&id, "Арбалет").unwrap();
         assert!(lines[0].contains("не ясен"), "{lines:?}");
+    }
+
+    #[test]
+    fn manual_weapon_attack_leaves_with_the_weapon() {
+        let mut s = crate::recruit::tests::own(3);
+        let id = s.party()[0].id.clone();
+        let mut mace = attack_of(&s.party()[0], weapon_row("mace"));
+        mace.notes = String::new();
+        s.character_mut(&id).unwrap().profile.attacks.push(mace);
+        s.add_item(&id, "Булава", 1, None, "Оружие", "").unwrap();
+        assert!(s.drop_missing_weapon_attacks(&id).unwrap().is_empty());
+        s.remove_item(&id, "Булава", 1).unwrap();
+        let lines = s.drop_missing_weapon_attacks(&id).unwrap();
+        assert!(lines.iter().any(|l| l.contains("Булава")), "{lines:?}");
+        assert!(!s.party()[0].profile.attacks.iter().any(|a| a.name == "Булава"));
+    }
+
+    fn weapon_row(id: &str) -> &'static WeaponRow {
+        table::WEAPONS.iter().find(|w| w.id == id).unwrap()
     }
 
     #[test]
