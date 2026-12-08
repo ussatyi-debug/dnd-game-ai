@@ -156,6 +156,41 @@ jobs:
           done
           echo "::error title=web-preview push::$(echo "$out" | tail -n 8 | tr '\n' ' ')"
           exit 1
+      - name: Публикация ветки на сайт — /next/
+        # Решение 09.12.2026: пак проверяется в браузере до релиза по адресу
+        # …/dnd-game-ai/next/ (последняя запушенная ветка). Сайт тот же — сейвы, ключ и
+        # настройки общие с основной версией. Релиз (main) перезаписывает web-preview целиком,
+        # и /next/ пропадает до следующего пуша ветки.
+        if: github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name != 'main'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          remote="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          # Ветку web-preview могут менять и другие запуски — при отказе push берём её заново.
+          for attempt in 1 2 3 4 5; do
+            rm -rf site
+            git clone -q --depth 1 --branch web-preview "$remote" site
+            rm -rf site/next
+            mkdir site/next
+            cp -r dist-web/. site/next/
+            rm -rf site/next/.git
+            echo "${GITHUB_REF_NAME} ${GITHUB_SHA}" > site/next/BUILD.txt
+            cd site
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -q -m "next: ${GITHUB_REF_NAME} ${GITHUB_SHA}"
+            if out=$(git push -q origin web-preview 2>&1); then
+              echo "Опубликовано в /next/ (попытка $attempt)"
+              exit 0
+            fi
+            cd ..
+            echo "Попытка $attempt не удалась: $out"
+            sleep $((attempt * 10))
+          done
+          echo "::error title=next push::$(echo "$out" | tail -n 8 | tr '\n' ' ')"
+          exit 1
 
   tts:
     name: Озвучка Piper — проверка в браузере
