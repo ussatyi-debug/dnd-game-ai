@@ -385,7 +385,9 @@ pub(crate) fn hero_roll_at(session: &Session, what: &str, level: u8) -> Result<S
     const HELP: &str = "what — навык («Внимательность»), «спасбросок ЛОВ», характеристика \
 («Сила»), «инициатива», «атака: <оружие или заклинание>», «урон: <оружие или заклинание>»";
     let (id, _) = hero(session).ok_or("в отряде нет героя игрока")?;
-    let (w, circle) = circle_in(&fold(what));
+    // Цель после стрелки («атака: Кинжал → Арбалетчик») — не часть названия атаки.
+    let (what, _) = crate::ask::split_target(what);
+    let (w, circle) = circle_in(&fold(&what));
     let level = if level > 0 { level } else { circle };
     if w.is_empty() {
         return Err(format!("нет поля «what»: {HELP}"));
@@ -551,7 +553,7 @@ fn hero_refusal(name: &str) -> String {
 /// Мастер просит игрока бросить («Бросьте 2d20…», «ваш бросок»): бросок d20 без подписи в
 /// таком ответе — бросок героя (лог 23.11.2026: Opus попросил инициативу у игрока и тут же
 /// бросил её сам, без подписи, — движок счёл бросок своим).
-fn asks_player_roll(text: &str) -> bool {
+pub(crate) fn asks_player_roll(text: &str) -> bool {
     // Реплики NPC («> — [стражник, м] Бросьте оружие!») — не просьба к игроку.
     let t: String = text
         .lines()
@@ -1062,11 +1064,21 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
             (None, false, false) => "бросок".into(),
         };
         let values: Vec<String> = dice.iter().map(u32::to_string).collect();
-        let line = format!(
+        let mut line = format!(
             "{who} — {what}: {} → [{}] = {total}{adv_note}",
             roll.expression,
             values.join(", ")
         );
+        // Недееспособный по заметкам боя («Жуткий смех», оглушение) не атакует (0.11.1).
+        if parsed.as_ref().is_some_and(|l| {
+            l.kind == CombatRollKind::Attack
+                && !l.actor.is_empty()
+                && session.fighter_incapacitated(&l.actor)
+        }) {
+            line.push_str(
+                " ⚠ атакующий недееспособен по заметкам боя — не действует и не реагирует",
+            );
+        }
         if let Some(l) = parsed.as_ref() {
             let target_name = match (&member, target) {
                 (Some(id), _) => {

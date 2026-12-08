@@ -134,6 +134,8 @@ pub struct RestedCharacter {
 pub struct RestResult {
     pub kind: RestKind,
     pub characters: Vec<RestedCharacter>,
+    /// Длительный отдых выплатил журнал опыта (0.11.1): строка начисления, как у мастера.
+    pub xp: Option<String>,
 }
 
 /// Карточка персонажа в окне «Отряд».
@@ -207,6 +209,8 @@ pub struct SaveState {
     pub expected_roll: Option<ExpectedRoll>,
     /// Отдыхов за игру (часть ключа сцены снимка).
     pub rests: u64,
+    /// Спокойное начало кампании (0.11.1): сколько ходов мастера ещё идёт вступление.
+    pub opening_turns: u32,
 }
 
 /// Заявка игрока этого хода — для проверки ответа мастера (25.11.2026). В сохранение не идёт.
@@ -282,6 +286,10 @@ impl PlayerRoll {
     }
 }
 
+/// Спокойное начало кампании: ходов мастера во вступлении и из них — ходов погружения.
+pub const OPENING_TURNS: u32 = 8;
+pub const OPENING_CALM: u32 = 5;
+
 /// Бросок, объявленный мастером (`expect_roll`, 0.10.8): что бросает игрок. Живёт до
 /// следующей заявки игрока; идёт в сохранение.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -301,6 +309,9 @@ pub struct ExpectedRoll {
     /// Круг ячейки для заклинания (0 — по листу: договор — круг договора, иначе — круг заклинания).
     #[cfg_attr(feature = "serde", serde(default))]
     pub level: u8,
+    /// Цель атаки или урона героя («атака: Кинжал → Арбалетчик», 0.11.1); пусто — не названа.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub target: String,
 }
 
 /// Состояние сессии.
@@ -397,6 +408,27 @@ pub struct Session {
     /// Старый чат вне окна истории мастера — для поиска `query chat`. Не сохраняется: интерфейс
     /// присылает его перед ходом мастера.
     pub(crate) chat_archive: Vec<ChatLine>,
+    /// Состояние до начала хода мастера (до бросков игрока и мастера): отмена хода откатывает
+    /// и броски этого хода (0.11.1). Снимается при итоге хода; в сохранение не идёт.
+    pub(crate) turn_start: Option<crate::master_ops::Checkpoint>,
+    /// Бросок героя, уже внесённый в бой в этом ходу мастера (номер хода, ключ броска, строка
+    /// для мастера, урон по цели) — повтор запроса после сбоя связи не вносит его второй раз.
+    pub(crate) hero_roll_applied: Option<HeroRollApplied>,
+    /// Длительный отдых в этом ходу мастера выплатил журнал опыта: (ход, опыт каждому).
+    pub(crate) rest_xp: Option<(u64, u32)>,
+    /// Спокойное начало кампании: сколько ходов мастера ещё идёт вступление (идёт в сохранение).
+    pub(crate) opening_turns: u32,
+}
+
+/// Бросок героя, внесённый движком в бой в текущем ходу мастера.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HeroRollApplied {
+    pub turn: u64,
+    pub key: String,
+    pub note: Option<String>,
+    /// Урон по цели: (имя цели, урон) — подписанный бросок мастера с тем же уроном героя не
+    /// списывается второй раз.
+    pub damage: Option<(String, i64)>,
 }
 
 /// Сообщение старого чата для поиска мастером.
@@ -545,7 +577,37 @@ impl Session {
             tray_only: false,
             tasks: Vec::new(),
             chat_archive: Vec::new(),
+            turn_start: None,
+            hero_roll_applied: None,
+            rest_xp: None,
+            opening_turns: 0,
         }
+    }
+
+    /// Спокойное начало новой кампании (0.11.1): первые ходы мастера — погружение без
+    /// навязанных заданий и сроков; `0` — выключить.
+    pub fn set_opening_turns(&mut self, turns: u32) {
+        self.opening_turns = turns.min(OPENING_TURNS);
+    }
+
+    /// Напоминание мастеру о спокойном начале кампании (пока идут ходы вступления).
+    pub fn opening_hint(&self) -> Option<String> {
+        if self.opening_turns == 0 {
+            return None;
+        }
+        let n = OPENING_TURNS.saturating_sub(self.opening_turns) + 1;
+        Some(if n <= OPENING_CALM {
+            format!(
+                "Начало кампании: погружение, ход {n} из {OPENING_CALM}. Обычный день героя по \
+предыстории, 1–2 зацепки фоном (слух, деталь, обрывок разговора); без навязанных заданий от \
+незнакомцев, без сроков и таймеров, без схваток, если герой не начнёт сам."
+            )
+        } else {
+            format!(
+                "Начало кампании: ход {n}. Если герой ещё ни за что не взялся — зацепка может \
+подойти ближе (к нему обращаются, рядом что-то происходит), но с выбором и без угроз «до вечера»."
+            )
+        })
     }
 
     /// Снимок сцены мастера (если уже собран).
@@ -1074,10 +1136,14 @@ impl Session {
                 restored: c.apply_rest(kind),
             })
             .collect();
+        let mut xp = None;
         if kind == RestKind::Long {
+            // Журнал опыта выплачивает длительный отдых (0.11.1): мастер мог забыть — опыт
+            // зависал в пометках. Выплата раньше проверки порога: окно повышения откроется сразу.
+            xp = self.pay_xp_log();
             self.open_level_ups();
         }
-        RestResult { kind, characters }
+        RestResult { kind, characters, xp }
     }
 
     /// Состояние для файла сохранения.
@@ -1102,6 +1168,7 @@ impl Session {
             master_memo: self.master_memo.clone(),
             expected_roll: self.expected_roll.clone(),
             rests: self.rests,
+            opening_turns: self.opening_turns,
         }
     }
 }
@@ -1265,5 +1332,21 @@ mod tests {
         assert!(s.roll_check(RollMode::Normal, vec![], 1).is_err());
         assert!(s.submit_player_roll("30", RollMode::Normal, vec![], 20).is_err());
         assert_eq!(lucky_current(&s), 5);
+    }
+
+    #[test]
+    fn calm_opening_counts_master_turns() {
+        let mut s = session(5);
+        assert!(s.opening_hint().is_none());
+        s.set_opening_turns(OPENING_TURNS);
+        assert!(s.opening_hint().unwrap().contains("ход 1 из 5"));
+        for _ in 0..5 {
+            s.commit_master_turn(s.checkpoint(), Vec::new());
+        }
+        assert!(s.opening_hint().unwrap().contains("ход 6"));
+        for _ in 0..3 {
+            s.commit_master_turn(s.checkpoint(), Vec::new());
+        }
+        assert!(s.opening_hint().is_none());
     }
 }

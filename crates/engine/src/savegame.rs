@@ -130,6 +130,9 @@ pub struct SaveData {
     /// Отдыхов за игру — часть ключа сцены снимка.
     #[cfg_attr(feature = "serde", serde(default))]
     pub rests: u64,
+    /// Спокойное начало кампании: ходов вступления осталось (0.11.1).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub opening_turns: u32,
 }
 
 /// Итог загрузки.
@@ -291,6 +294,12 @@ impl Session {
         // Время словом («утро», до 0.10.6) — опорный час части суток: внутри движок считает минуты.
         self.scene.normalize_time();
         self.party = party;
+        // Место «loc.mines — выход из штольни» (до 0.11.1) — с названием карточки вместо id.
+        self.scene.location = self.place_name(&self.scene.location);
+        let places: Vec<String> = self.party.iter().map(|c| self.place_name(&c.location)).collect();
+        for (c, place) in self.party.iter_mut().zip(places) {
+            c.location = place;
+        }
         self.treasury = treasury;
         self.engine_log = save.engine_log;
         self.notes = notes;
@@ -302,6 +311,10 @@ impl Session {
         self.proposals = save.proposals;
         self.undo = None;
         self.campaign = save.campaign;
+        self.turn_start = None;
+        self.hero_roll_applied = None;
+        self.rest_xp = None;
+        self.sync_weapon_attacks_on_load();
         self.xp_log = save.xp_log;
         // Фамильяр опыт не копит: старые сейвы (до 0.10.5) давали ему опыт и повышение уровня.
         for c in self.party.iter_mut().filter(|c| !Session::earns_xp(c)) {
@@ -316,6 +329,7 @@ impl Session {
         self.master_memo = save.master_memo;
         self.expected_roll = save.expected_roll;
         self.rests = save.rests;
+        self.opening_turns = save.opening_turns;
         self.tasks = save.tasks.into_iter().filter(|t| ids.contains(&t.character)).collect();
         self.chat_archive.clear();
         self.repair_links();
@@ -407,6 +421,7 @@ mod tests {
             master_memo: state.master_memo,
             expected_roll: state.expected_roll,
             rests: state.rests,
+            opening_turns: state.opening_turns,
         }
     }
 
@@ -704,6 +719,7 @@ mod tests {
             mode: "advantage".into(),
             count: 0,
             level: 0,
+            target: "Арбалетчик".into(),
         };
         s.set_expected_roll(Some(roll.clone()));
         let save = round_trip(&s);

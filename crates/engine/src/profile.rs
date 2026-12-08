@@ -414,7 +414,7 @@ impl Character {
         self.skills().into_iter().find(|s| s.skill == skill).map_or(0, |s| s.total)
     }
 
-    fn attack_line(&self, attack: &Attack) -> AttackLine {
+    pub(crate) fn attack_line(&self, attack: &Attack) -> AttackLine {
         let pb = self.proficiency_bonus();
         let mut breakdown = Vec::new();
         let mut damage_mod = 0;

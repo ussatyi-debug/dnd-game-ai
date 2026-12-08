@@ -722,7 +722,80 @@ pub fn roll_total(session: &mut Session, cmd: &Value) -> Result<String, String> 
     let mut ask = session.turn_ask().clone();
     ask.roll = Some(roll);
     session.set_turn_ask(ask);
-    Ok(line)
+    // Бросок героя в бою движок вносит сам (0.11.1): инициатива — в очередь, урон — по цели.
+    Ok(match session.apply_hero_roll() {
+        Some(note) => format!("{line}\n{note}"),
+        None => line,
+    })
+}
+
+/// Бросок, названный в просьбе мастера словами («Бросьте Внимательность», «бросьте урон
+/// кинжала», «спасбросок Ловкости»), — `what` для expect_roll (0.11.1): мастер попросил
+/// бросок, но команду не прислал. `None` — не понять, что бросать.
+pub(crate) fn roll_named_in(session: &Session, text: &str) -> Option<String> {
+    let story: Vec<&str> = text.lines().filter(|l| !l.trim_start().starts_with('>')).collect();
+    let story = story.join(" ");
+    let asks = ["брос", "кинь", "киньт", "провер", "спасброс"];
+    let sentence = story
+        .split(['.', '!', '?', '\n'])
+        .filter(|s| {
+            let f = fold(s);
+            asks.iter().any(|a| f.contains(a))
+        })
+        .last()?;
+    let words: Vec<String> = fold(sentence)
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect();
+    let ok =
+        |what: &str| crate::rolls::hero_roll_at(session, what, 0).is_ok().then(|| what.to_string());
+    if words.iter().any(|w| w.starts_with("инициатив")) {
+        return ok("инициатива");
+    }
+    if let Some(i) = words.iter().position(|w| w.starts_with("спасброс")) {
+        if let Some(a) = words[i + 1..].iter().find_map(|w| crate::rolls::ability_word(w)) {
+            return ok(&format!("спасбросок {}", a.short_name()));
+        }
+    }
+    const SKIP: [&str; 9] = ["на", "для", "по", "из", "от", "вашего", "вашей", "своего", "своей"];
+    for (key, kind) in [("урон", "урон"), ("атак", "атака")] {
+        let Some(i) = words.iter().position(|w| w.starts_with(key)) else { continue };
+        let rest: Vec<&String> =
+            words[i + 1..].iter().filter(|w| !SKIP.contains(&w.as_str())).take(3).collect();
+        for n in (1..=rest.len()).rev() {
+            let raw = rest[..n].iter().map(|w| w.as_str()).collect::<Vec<_>>().join(" ");
+            let stems =
+                rest[..n].iter().map(|w| crate::rolls::stem(w)).collect::<Vec<_>>().join(" ");
+            for name in [raw, stems] {
+                if let Some(what) = ok(&format!("{kind}: {name}")) {
+                    return Some(what);
+                }
+            }
+        }
+        return None;
+    }
+    let skill = crate::rolls::skill_in(&words)?;
+    ok(skill.name())
+}
+
+/// «атака: Кинжал → Арбалетчик» → («атака: Кинжал», «Арбалетчик»).
+pub(crate) fn split_target(what: &str) -> (String, String) {
+    for arrow in ["→", "->", "=>"] {
+        if let Some((head, tail)) = what.split_once(arrow) {
+            return (head.trim().to_string(), tail.trim().to_string());
+        }
+    }
+    (what.trim().to_string(), String::new())
+}
+
+/// Поле «target» объявления броска, если есть.
+fn opt_target(cmd: &Value) -> Option<String> {
+    cmd.get("target")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(String::from)
 }
 
 /// `{"cmd":"expect_roll","what":"Внимательность"}` — мастер объявляет бросок игрока для его
@@ -737,7 +810,13 @@ pub fn expect_roll(session: &mut Session, cmd: &Value) -> Result<String, String>
     }
     let level = level_of(cmd)?;
     let count = count_of(cmd)?;
-    let sheet = crate::rolls::hero_roll_at(session, text_of(cmd, "what"), level)?;
+    // Цель через стрелку: «атака: Кинжал → Арбалетчик» (0.11.1) — урон движок спишет с неё.
+    let (what, target) = split_target(text_of(cmd, "what"));
+    let target = match opt_target(cmd) {
+        Some(t) => t,
+        None => target,
+    };
+    let sheet = crate::rolls::hero_roll_at(session, &what, level)?;
     let mut dice = dice_kind(text_of(cmd, "dice"))?;
     if dice.is_empty() && !sheet.d20 {
         dice = sheet.dice.clone();
@@ -755,6 +834,7 @@ pub fn expect_roll(session: &mut Session, cmd: &Value) -> Result<String, String>
         mode: mode.into(),
         count: if count > 1 { count } else { 0 },
         level,
+        target: target.clone(),
     };
     let kind = if dice.is_empty() { "d20".to_string() } else { dice };
     let times = if count > 1 { format!(" ×{count}") } else { String::new() };
@@ -763,7 +843,8 @@ pub fn expect_roll(session: &mut Session, cmd: &Value) -> Result<String, String>
         "disadvantage" => ", помеха",
         _ => "",
     };
-    let line = format!("Объявлен бросок игрока: {} ({kind}{times}{mode})", sheet.label);
+    let aim = if target.is_empty() { String::new() } else { format!(" → {target}") };
+    let line = format!("Объявлен бросок игрока: {}{aim} ({kind}{times}{mode})", sheet.label);
     session.set_expected_roll(Some(roll));
     session.log(line.clone());
     Ok(line)

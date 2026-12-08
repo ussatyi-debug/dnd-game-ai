@@ -881,6 +881,13 @@ fn set_tray_only(on: bool, state: State<'_, SessionState>) -> Result<(), String>
     Ok(())
 }
 
+/// Спокойное начало новой кампании: сколько ходов мастера идёт вступление (0 — выключить).
+#[tauri::command]
+fn set_opening_turns(turns: u32, state: State<'_, SessionState>) -> Result<(), String> {
+    lock(&state)?.set_opening_turns(turns);
+    Ok(())
+}
+
 /// Глубина размышлений Claude: "low", "medium", "high", "default"; пустая — по умолчанию.
 #[tauri::command]
 fn ai_set_claude_effort(effort: String, ai: State<'_, AiState>) -> Result<AiSettingsView, String> {
@@ -1356,6 +1363,7 @@ pub fn run() {
             ai_select_update_model,
             ai_set_claude_effort,
             set_tray_only,
+            set_opening_turns,
             expected_roll,
             player_roll,
             ai_list_models,

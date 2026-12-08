@@ -183,6 +183,10 @@ pub struct CustomCard {
     /// ↔ полная правда о нём в «Мире» или у мастера. Игроку связь не показывается.
     #[cfg_attr(feature = "serde", serde(default))]
     pub link: Option<String>,
+    /// Земля или город, где живёт NPC или стоит место (0.11.1): по нему личная база игрока
+    /// раскладывает карточки по группам, как встроенные. Пусто — интерфейс подберёт сам.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub group: Option<String>,
 }
 
 /// Цель героя: что обещано, к какому сроку, из каких шагов состоит и как продвигается.
@@ -257,6 +261,8 @@ pub struct CardDraft {
     /// Пустая строка — убрать родителя.
     pub parent: Option<String>,
     pub goal: Option<GoalEdit>,
+    /// Земля или город карточки (группа в личной базе); пустая строка — убрать.
+    pub group: Option<String>,
 }
 
 /// Разделы слоёв базы (совпадают с интерфейсом).
@@ -538,6 +544,25 @@ impl Session {
             .map(|c| c.title.clone())
             .or_else(|| self.kb_cards.iter().find(|c| c.id == id).map(|c| c.title.clone()))
             .unwrap_or_else(|| id.to_string())
+    }
+
+    /// Место с id карточки и уточнением («loc.mines — выход из штольни») — с названием карточки
+    /// вместо id («Копи Семи Слёз — выход из штольни», 0.11.1): игроку id не показываем. Голый id
+    /// остаётся как есть — по нему узнаётся карточка места.
+    pub fn place_name(&self, location: &str) -> String {
+        let location = location.trim();
+        let cut = location
+            .find(|c: char| c.is_whitespace() || c == ',' || c == '—')
+            .unwrap_or(location.len());
+        let (id, rest) = location.split_at(cut);
+        if rest.trim().is_empty() || !id.contains('.') {
+            return location.to_string();
+        }
+        let title = self.card_title(id);
+        if title == id {
+            return location.to_string();
+        }
+        format!("{title}{rest}")
     }
 
     /// Одно ли это место: id карточки или название («loc.stone_ford» и «Каменный Брод,
@@ -934,6 +959,10 @@ impl Session {
                     if parent.is_some() {
                         old.parent = parent;
                     }
+                    if let Some(g) = draft.group.as_deref().map(str::trim).filter(|g| !g.is_empty())
+                    {
+                        old.group = Some(g.to_string());
+                    }
                     if let Some(edit) = &draft.goal {
                         apply_goal(old.goal.get_or_insert_with(Goal::default), edit, day)?;
                     }
@@ -1007,6 +1036,12 @@ impl Session {
                 parent,
                 goal,
                 link,
+                group: draft
+                    .group
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|g| !g.is_empty())
+                    .map(str::to_string),
             });
             Ok((id, title, remarks))
         })();
@@ -1069,6 +1104,10 @@ impl Session {
             }
             if let Some(p) = parent {
                 next.parent = p.filter(|p| p != id);
+            }
+            if let Some(g) = draft.group {
+                let g = g.trim();
+                next.group = (!g.is_empty()).then(|| g.to_string());
             }
             if let Some(f) = draft.facts {
                 next.facts = f;
@@ -2058,6 +2097,7 @@ mod tests {
             parent: None,
             goal: None,
             link: None,
+            group: None,
         });
         assert_eq!(s.repair_player_sections(), 3);
         assert_eq!(s.custom_cards()[1].section, "known");
@@ -2071,5 +2111,33 @@ mod tests {
         assert!(name_in_text("Маттиас Ренц", "к Маттиасу Ренцу"));
         assert!(name_in_text("Эдвин Вальд", "у Эдвина Вальда"));
         assert!(!name_in_text("Каспар Флинц", "Оттокар Флинц"));
+    }
+
+    #[test]
+    fn place_with_card_id_shows_the_card_title() {
+        let s = session();
+        assert_eq!(s.place_name("npc.orelie — у окна"), "Мадам Орели — у окна");
+        assert_eq!(s.place_name("npc.orelie"), "npc.orelie");
+        assert_eq!(s.place_name("loc.nowhere — пустошь"), "loc.nowhere — пустошь");
+        assert_eq!(s.place_name("Трактир, зал"), "Трактир, зал");
+    }
+
+    #[test]
+    fn card_keeps_its_land_group() {
+        let mut s = session();
+        let draft = CardDraft {
+            layer: Some("player".into()),
+            section: Some("known".into()),
+            title: Some("Десятник Бран".into()),
+            summary: Some("Стража Альт-Вардена".into()),
+            group: Some("Альт-Варден".into()),
+            ..CardDraft::default()
+        };
+        s.create_card(draft, false).unwrap();
+        let id = s.custom_cards()[0].id.clone();
+        assert_eq!(s.custom_cards()[0].group.as_deref(), Some("Альт-Варден"));
+        s.update_card(&id, CardDraft { group: Some(String::new()), ..CardDraft::default() })
+            .unwrap();
+        assert_eq!(s.custom_cards()[0].group, None);
     }
 }

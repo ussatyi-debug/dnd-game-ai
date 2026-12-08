@@ -112,6 +112,10 @@ pub enum Request {
     SetTrayOnly {
         on: bool,
     },
+    /// Спокойное начало новой кампании: ходов вступления (0 — выключить).
+    SetOpeningTurns {
+        turns: u32,
+    },
     /// Полный лист персонажа: спасброски, навыки, атаки, умения.
     CharacterDetails {
         id: String,
@@ -283,6 +287,7 @@ pub struct CardInput {
     pub text: Option<String>,
     pub parent: Option<String>,
     pub goal: Option<dnd_engine::GoalEdit>,
+    pub group: Option<String>,
 }
 
 impl From<CardInput> for CardDraft {
@@ -298,6 +303,7 @@ impl From<CardInput> for CardDraft {
             text: c.text,
             parent: c.parent,
             goal: c.goal,
+            group: c.group,
         }
     }
 }
@@ -400,6 +406,10 @@ fn dispatch(session: &mut Session, request: Request) -> Result<Value, String> {
         Request::SetTrayOnly { on } => {
             session.set_tray_only(on);
             to_value(on)
+        }
+        Request::SetOpeningTurns { turns } => {
+            session.set_opening_turns(turns);
+            to_value(turns)
         }
         Request::CharacterDetails { id } => {
             to_value(session.details(&id).map_err(|e| e.to_string())?)

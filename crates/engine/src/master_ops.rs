@@ -59,6 +59,7 @@ pub struct Checkpoint {
     level_up_open: Vec<String>,
     combat: Option<crate::combat::Combat>,
     tasks: Vec<crate::tasks::CompanionTask>,
+    initiative: Vec<(String, i64)>,
 }
 
 /// Отменяемый ход мастера.
@@ -133,6 +134,7 @@ impl Session {
             level_up_open: self.level_up_open.clone(),
             combat: self.combat.clone(),
             tasks: self.tasks.clone(),
+            initiative: self.initiative.clone(),
         }
     }
 
@@ -152,6 +154,19 @@ impl Session {
         self.level_up_open = c.level_up_open;
         self.combat = c.combat;
         self.tasks = c.tasks;
+        self.initiative = c.initiative;
+    }
+
+    /// Начало хода мастера (0.11.1): запоминает состояние до бросков игрока и мастера, чтобы
+    /// отмена хода откатила и их. Бросок героя, уже внесённый до сбоя связи, повтор запроса
+    /// второй раз не вносит.
+    pub fn mark_turn_start(&mut self) {
+        self.turn_start = Some(self.checkpoint());
+    }
+
+    /// Точка отмены хода: начало хода, если оно отмечено, иначе — текущее состояние.
+    pub fn take_turn_start(&mut self) -> Checkpoint {
+        self.turn_start.take().unwrap_or_else(|| self.checkpoint())
     }
 
     /// Завершает ход мастера: если состояние изменилось, ход можно будет отменить.
@@ -160,6 +175,7 @@ impl Session {
         // мастер не прислал или движок её не узнал — старая сводка тянула бы мастера в прошлое.
         let turn = self.master_turn;
         self.master_turn += 1;
+        self.turn_start = None;
         // Вне игры (исправление места по просьбе игрока) сводку не трогаем: мир стоит.
         if self.scene_jump_turn == Some(turn)
             && self.now_turn != Some(turn)
@@ -176,6 +192,7 @@ impl Session {
             return;
         }
         self.turns_since_time += 1;
+        self.opening_turns = self.opening_turns.saturating_sub(1);
         self.tick_combat();
         self.cool_down_battle();
         // Бой кончился (победой, бегством, переговорами) — нужна пометка опыта.
@@ -796,7 +813,7 @@ impl Session {
             self.scene.time = (!time.is_empty()).then_some(time);
         }
         if let Some(location) = change.location {
-            let location = location.trim().to_string();
+            let location = self.place_name(location.trim());
             if !location.is_empty() {
                 let player_id = self.player_id();
                 if let Some(player) = self.party.iter_mut().find(|c| c.id == player_id) {
@@ -911,7 +928,9 @@ impl Session {
     }
 
     /// Отдых отряда с записью в журнал.
-    pub fn master_rest(&mut self, kind: RestKind) -> Vec<String> {
+    /// Возвращает строки восстановленного по персонажам и строку выплаты опыта (длительный отдых
+    /// выплачивает журнал опыта, 0.11.1).
+    pub fn master_rest(&mut self, kind: RestKind) -> (Vec<String>, Option<String>) {
         self.close_combat_if("отдых");
         if kind == RestKind::Long {
             // После сна прежняя сводка «СЕЙЧАС» устарела (если мастер не прислал новую).
@@ -927,12 +946,13 @@ impl Session {
         };
         let restored: usize = result.characters.iter().map(|c| c.restored.len()).sum();
         self.log(format!("{label}: восстановлено ресурсов — {restored}"));
-        result
+        let lines = result
             .characters
             .into_iter()
             .filter(|c| !c.restored.is_empty())
             .map(|c| format!("{}: {}", c.name, c.restored.join(", ")))
-            .collect()
+            .collect();
+        (lines, result.xp)
     }
 }
 
@@ -1263,7 +1283,7 @@ mod tests {
     fn rest_is_logged() {
         let mut s = session();
         s.adjust_resource("pc.nikis", "Везунчик", -1).unwrap();
-        let lines = s.master_rest(RestKind::Long);
+        let (lines, _) = s.master_rest(RestKind::Long);
         assert!(lines.iter().any(|l| l.contains("Везунчик")));
         assert!(s.engine_log().last().unwrap().starts_with("Длительный отдых"));
     }

@@ -322,6 +322,128 @@ impl Session {
         self.combat.as_ref()
     }
 
+    /// Участник не может действовать по заметкам мастера («недееспособен», «без сознания»,
+    /// «оглушён», «парализован», «окаменел») или выбыл из боя — пометка к его атаке.
+    pub fn fighter_incapacitated(&self, name: &str) -> bool {
+        let Some(c) = self.combat.as_ref() else { return false };
+        let Some(i) = c.find(name) else { return false };
+        let f = &c.fighters[i];
+        if f.status != FighterStatus::Active {
+            return true;
+        }
+        let notes = fold(&f.notes);
+        ["недееспособ", "без сознания", "оглушен", "парализован", "окаменел"]
+            .iter()
+            .any(|w| notes.contains(w))
+    }
+
+    /// Бросок героя этого хода в бою (0.11.1): инициатива — в очередь, атака — цель, урон —
+    /// по цели. Цель: названная в объявлении броска («атака: Кинжал → Арбалетчик»), последняя
+    /// цель героя или единственный противник в строю. Возвращает строку для мастера. Повтор
+    /// запроса в том же ходу (сбой связи) бросок второй раз не вносит.
+    pub fn apply_hero_roll(&mut self) -> Option<String> {
+        let roll = self.turn_ask.roll.clone()?;
+        let hero = self
+            .party
+            .iter()
+            .find(|c| c.kind == crate::character::CharacterKind::Player)?
+            .name
+            .clone();
+        let key = format!("{}|{:?}|{:?}", roll.label, roll.dice, roll.each);
+        if let Some(done) = self.hero_roll_applied.as_ref() {
+            if done.turn == self.master_turn && done.key == key {
+                return done.note.clone();
+            }
+        }
+        let label = fold(&roll.label);
+        let total = i64::from(roll.total());
+        let named = self.expected_roll.as_ref().map(|e| e.target.trim().to_string());
+        let mut damage = None;
+        let note = if label.starts_with("инициатив") {
+            let fresh = self.initiative_of(&hero).is_none();
+            self.note_initiative(&hero, total);
+            fresh.then(|| format!("Инициатива {hero}: {total} — записана в очередь боя"))
+        } else if self.combat.is_some() && (label.starts_with("атак") || label.starts_with("урон"))
+        {
+            let target = self.hero_target(&hero, named.as_deref().unwrap_or(""));
+            let line = format!("{hero} — {}: {total}", roll.label);
+            if label.starts_with("атак") {
+                target.as_ref().and_then(|t| {
+                    self.note_combat_roll(CombatRollKind::Attack, &hero, t, total, &line);
+                    let combat = self.combat.as_ref()?;
+                    let f = &combat.fighters[combat.find(t)?];
+                    let ac = f.ac?;
+                    let natural = roll.natural();
+                    let hit = natural != Some(1) && (natural == Some(20) || total >= i64::from(ac));
+                    Some(format!(
+                        "Атака {hero} по цели {}: {total} против КД {ac} — {}",
+                        f.name,
+                        if hit { "попадание" } else { "промах" }
+                    ))
+                })
+            } else {
+                match target {
+                    Some(t) => {
+                        let report =
+                            self.note_combat_roll(CombatRollKind::Damage, &hero, &t, total, &line);
+                        damage = Some((t.clone(), total));
+                        Some(format!(
+                            "Урон {hero} записан движком: {} — команду урона и бросок [[… | урон: {hero}]] не присылай",
+                            report.unwrap_or_else(|| format!("{t}: урон {total}"))
+                        ))
+                    }
+                    None => Some(format!(
+                        "Урон {hero} {total}: цель не ясна — запиши броском [[{total} > <цель> | урон: {hero}]]"
+                    )),
+                }
+            }
+        } else {
+            None
+        };
+        self.hero_roll_applied = Some(crate::session::HeroRollApplied {
+            turn: self.master_turn,
+            key,
+            note: note.clone(),
+            damage,
+        });
+        note
+    }
+
+    /// Цель героя: названная, последняя его цель в бою или единственный противник в строю.
+    fn hero_target(&self, hero: &str, named: &str) -> Option<String> {
+        let combat = self.combat.as_ref()?;
+        if !named.is_empty() {
+            return combat.find(named).map(|i| combat.fighters[i].name.clone());
+        }
+        if let Some(l) = combat.links.iter().find(|l| fold(&l.actor) == fold(hero)) {
+            if let Some(i) = combat.find(&l.target) {
+                if combat.fighters[i].status == FighterStatus::Active {
+                    return Some(combat.fighters[i].name.clone());
+                }
+            }
+        }
+        let foes: Vec<&Fighter> = combat
+            .fighters
+            .iter()
+            .filter(|f| f.side == Side::Foe && f.party_id.is_empty())
+            .filter(|f| matches!(f.status, FighterStatus::Active | FighterStatus::Surrendered))
+            .collect();
+        (foes.len() == 1).then(|| foes[0].name.clone())
+    }
+
+    /// Подписанный бросок урона героя, который движок уже внёс по броску игрока в этом ходу
+    /// (тот же урон) — второй раз не списывается.
+    pub(crate) fn hero_damage_already_applied(&self, actor: &str, total: i64) -> bool {
+        self.hero_roll_applied.as_ref().is_some_and(|d| {
+            d.turn == self.master_turn
+                && d.damage.as_ref().is_some_and(|(_, t)| *t == total)
+                && self.party.iter().any(|c| {
+                    c.kind == crate::character::CharacterKind::Player
+                        && fold(&c.name) == fold(actor)
+                })
+        })
+    }
+
     /// Идёт бой (в том числе черновой).
     pub fn in_combat(&self) -> bool {
         self.combat.is_some()
@@ -692,6 +814,8 @@ impl Session {
         total: i64,
         line: &str,
     ) -> Option<String> {
+        let duplicate =
+            kind == CombatRollKind::Damage && self.hero_damage_already_applied(actor, total);
         let combat = self.combat.as_mut()?;
         let mut report = None;
         let target = match (kind, target.trim()) {
@@ -721,6 +845,12 @@ impl Session {
             CombatRollKind::Damage => {
                 combat.quiet_turns = 0;
                 self.turn_damage = true;
+                if duplicate {
+                    return Some(format!(
+                        "урон {} уже записан движком по броску игрока — второй раз не списан",
+                        actor.trim()
+                    ));
+                }
                 if let Some(i) = combat.find(&target) {
                     let f = &mut combat.fighters[i];
                     if f.party_id.is_empty() {
@@ -1111,5 +1241,99 @@ mod tests {
         assert_eq!(one.difficulty(60), "средняя");
         assert_eq!(one.difficulty(100), "высокая");
         assert!(one.difficulty(101).starts_with("выше"));
+    }
+
+    fn hero_roll(s: &mut Session, label: &str, d20: bool, dice: i32, modifier: i32) {
+        let roll = crate::session::PlayerRoll {
+            label: label.into(),
+            dice: vec![dice],
+            modifier,
+            d20,
+            ..Default::default()
+        };
+        s.set_turn_ask(crate::session::TurnAsk { roll: Some(roll), ..Default::default() });
+    }
+
+    fn hero_name(s: &Session) -> String {
+        s.party().iter().find(|c| c.kind == CharacterKind::Player).unwrap().name.clone()
+    }
+
+    #[test]
+    fn hero_initiative_goes_into_the_order() {
+        let mut s = session();
+        let hero = hero_name(&s);
+        s.start_combat(vec![foe("Арбалетчик", 32)], false, &[]).unwrap();
+        hero_roll(&mut s, "Инициатива", true, 14, 3);
+        let note = s.apply_hero_roll().unwrap();
+        assert!(note.contains("17"), "{note}");
+        assert_eq!(s.initiative_of(&hero), Some(17));
+        // Повтор запроса после сбоя связи — то же сообщение, очередь не меняется.
+        assert_eq!(s.apply_hero_roll().unwrap(), note);
+    }
+
+    #[test]
+    fn hero_damage_lands_on_the_only_foe_once() {
+        let mut s = session();
+        let hero = hero_name(&s);
+        s.start_combat(vec![foe("Арбалетчик", 32)], false, &[]).unwrap();
+        hero_roll(&mut s, "атака: Кинжал", true, 8, 5);
+        let hit = s.apply_hero_roll().unwrap();
+        assert!(hit.contains("13 против КД 10 — попадание"), "{hit}");
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        hero_roll(&mut s, "урон: Кинжал", false, 3, 3);
+        let note = s.apply_hero_roll().unwrap();
+        assert!(note.contains("осталось 26"), "{note}");
+        // Повтор запроса — урон не списывается второй раз.
+        s.apply_hero_roll();
+        // Мастер всё же прислал бросок урона героя с тем же итогом — тоже не второй раз.
+        let dup =
+            s.note_combat_roll(CombatRollKind::Damage, &hero, "Арбалетчик", 6, "урон").unwrap();
+        assert!(dup.contains("уже записан"), "{dup}");
+        let c = s.combat().unwrap();
+        assert_eq!(c.fighters[c.find("Арбалетчик").unwrap()].damage, 6);
+    }
+
+    #[test]
+    fn hero_damage_without_a_clear_target_asks_the_master() {
+        let mut s = session();
+        s.start_combat(vec![foe("Бандит", 10), foe("Вор", 10)], false, &[]).unwrap();
+        hero_roll(&mut s, "урон: Кинжал", false, 2, 3);
+        let note = s.apply_hero_roll().unwrap();
+        assert!(note.contains("цель не ясна"), "{note}");
+        // Цель, названная в объявлении броска, — без догадок.
+        s.set_expected_roll(Some(crate::session::ExpectedRoll {
+            what: "урон: Кинжал".into(),
+            target: "Вор".into(),
+            ..Default::default()
+        }));
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        let note = s.apply_hero_roll().unwrap();
+        assert!(note.contains("Вор"), "{note}");
+    }
+
+    #[test]
+    fn incapacitated_fighter_is_flagged() {
+        let mut s = session();
+        s.start_combat(vec![foe("Арбалетчик", 32)], false, &[]).unwrap();
+        assert!(!s.fighter_incapacitated("Арбалетчик"));
+        let c = s.combat.as_mut().unwrap();
+        c.fighters.iter_mut().find(|f| f.name == "Арбалетчик").unwrap().notes =
+            "Под «Жутким смехом»: ничком, недееспособен".into();
+        assert!(s.fighter_incapacitated("Арбалетчика"));
+    }
+
+    #[test]
+    fn undo_reverts_rolls_made_before_the_commands() {
+        let mut s = session();
+        s.start_combat(vec![foe("Арбалетчик", 32)], false, &[]).unwrap();
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        let log_before = s.combat().unwrap().log.len();
+        s.mark_turn_start();
+        s.note_combat_roll(CombatRollKind::Attack, "Арбалетчик", "Никис", 20, "атака");
+        let before = s.take_turn_start();
+        s.commit_master_turn(before, Vec::new());
+        assert!(s.combat().unwrap().log.len() > log_before);
+        s.undo_master_turn().unwrap();
+        assert_eq!(s.combat().unwrap().log.len(), log_before);
     }
 }

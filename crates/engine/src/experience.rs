@@ -80,6 +80,21 @@ pub struct XpAward {
     pub ready: Vec<String>,
 }
 
+/// Строка начисления опыта: «Опыт: +100 каждому (День 21: бой); порог уровня пройден — …».
+fn award_line(a: &XpAward, reason: &str) -> String {
+    let mut line = format!("Опыт: +{} каждому", a.each);
+    if !reason.is_empty() {
+        line.push_str(&format!(" ({reason})"));
+    }
+    if !a.ready.is_empty() {
+        line.push_str(&format!(
+            "; порог уровня пройден — {} (повышение на длительном отдыхе)",
+            a.ready.join(", ")
+        ));
+    }
+    line
+}
+
 /// Порог уровня `level` (1–20).
 fn threshold(level: u32) -> u32 {
     XP_THRESHOLDS[(level.clamp(1, MAX_LEVEL) - 1) as usize]
@@ -352,6 +367,14 @@ impl Session {
     /// Начисляет опыт каждому члену отряда (включая отсутствующих) и очищает журнал.
     pub fn award_xp(&mut self, each: u32, reason: &str) -> Result<XpAward, EngineError> {
         let result = (|| {
+            // Журнал уже выплатил длительный отдых этого хода — то же начисление задвоило бы опыт.
+            if let Some((turn, paid)) = self.rest_xp {
+                if turn == self.master_turn && paid == each {
+                    return Err(EngineError::Experience(format!(
+                        "опыт за отдых уже начислен движком (+{paid} каждому) — повторно не начисляю"
+                    )));
+                }
+            }
             if each == 0 {
                 return Err(EngineError::Experience("опыт должен быть больше нуля".into()));
             }
@@ -382,23 +405,35 @@ impl Session {
             Ok(XpAward { each, ready })
         })();
         let reason = reason.trim().to_string();
-        self.logged(
-            result,
-            |a| {
-                let mut line = format!("Опыт: +{} каждому", a.each);
-                if !reason.is_empty() {
-                    line.push_str(&format!(" ({reason})"));
-                }
-                if !a.ready.is_empty() {
-                    line.push_str(&format!(
-                        "; порог уровня пройден — {} (повышение на длительном отдыхе)",
-                        a.ready.join(", ")
-                    ));
-                }
-                line
-            },
-            || "начисление опыта".into(),
-        )
+        self.logged(result, |a| award_line(a, &reason), || "начисление опыта".into())
+    }
+
+    /// Длительный отдых выплачивает журнал опыта (0.11.1): сумма пометок каждому. Возвращает
+    /// строку начисления (как у команды мастера) или `None`, если журнал пуст.
+    pub(crate) fn pay_xp_log(&mut self) -> Option<String> {
+        let each: u32 = self.xp_log.iter().map(|n| n.xp).sum();
+        if each == 0 {
+            self.xp_log.clear();
+            return None;
+        }
+        let days: Vec<u32> = self.xp_log.iter().map(|n| n.day).collect();
+        let first = days.iter().min().copied().unwrap_or(self.scene.day);
+        let last = days.iter().max().copied().unwrap_or(self.scene.day);
+        let when = if first == last {
+            format!("День {first}")
+        } else {
+            format!("Дни {first}–{last}")
+        };
+        let mut what: String =
+            self.xp_log.iter().map(|n| n.text.trim()).collect::<Vec<_>>().join("; ");
+        if what.chars().count() > 160 {
+            what = what.chars().take(157).collect::<String>() + "…";
+        }
+        let reason = format!("{when}: {what}");
+        self.rest_xp = None;
+        let award = self.award_xp(each, &reason).ok()?;
+        self.rest_xp = Some((self.master_turn, each));
+        Some(award_line(&award, &reason))
     }
 
     /// Длительный отдых: тем, кто прошёл порог, открывается повышение уровня.
@@ -525,6 +560,42 @@ mod tests {
             assert!(m.can_level && !m.wizard);
         }
         assert!(s.award_xp(0, "").is_err());
+    }
+
+    #[test]
+    fn long_rest_pays_the_xp_log_once() {
+        let mut s = Session::demo(Xoshiro256::from_seed(3));
+        let before = s.xp_status().members[0].xp;
+        s.note_xp("бой с арбалетчиком у валунов", 100).unwrap();
+        let (rest, xp) = s.master_rest(RestKind::Long);
+        assert!(rest.iter().all(|l| !l.contains("Опыт")));
+        assert!(xp.unwrap().starts_with("Опыт: +100 каждому (День "));
+        assert_eq!(s.xp_status().members[0].xp, before + 100);
+        assert!(s.xp_status().notes.is_empty());
+        // Мастер в том же ходу шлёт то же начисление — отказ, опыт не задваивается.
+        let again = s.award_xp(100, "День 21: бой").unwrap_err().to_string();
+        assert!(again.contains("уже начислен"), "{again}");
+        assert_eq!(s.xp_status().members[0].xp, before + 100);
+        // Пустой журнал — отдых опыта не даёт.
+        assert_eq!(s.take_rest(RestKind::Long).xp, None);
+        // Короткий отдых журнал не трогает.
+        s.note_xp("загадка", 50).unwrap();
+        assert_eq!(s.take_rest(RestKind::Short).xp, None);
+        assert_eq!(s.xp_status().pending, 50);
+    }
+
+    #[test]
+    fn rest_payout_opens_level_up_on_the_same_rest() {
+        let mut s = Session::demo(Xoshiro256::from_seed(4));
+        let need = {
+            let m = &s.xp_status().members[0];
+            m.xp_next.unwrap() - m.xp
+        };
+        s.note_xp("победа", need).unwrap();
+        let rest = s.take_rest(RestKind::Long);
+        let line = rest.xp.unwrap();
+        assert!(line.starts_with(&format!("Опыт: +{need} каждому (День ")), "{line}");
+        assert!(s.xp_status().members[0].open);
     }
 
     #[test]

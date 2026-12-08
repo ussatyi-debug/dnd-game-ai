@@ -640,6 +640,9 @@ fn scene_now_lines(session: &Session) -> Vec<String> {
     if !tasks.is_empty() {
         out.push(format!("поручения спутников: {}", tasks.join("; ")));
     }
+    if let Some(opening) = session.opening_hint() {
+        out.push(opening);
+    }
     out
 }
 
@@ -947,12 +950,19 @@ pub fn master_request_narrated(
     short_sheet: bool,
     narration: &str,
 ) -> MasterRequest {
+    // Отмена хода откатывает и броски этого хода — игрока и мастера (0.11.1).
+    session.mark_turn_start();
     let memo = scene_system(session, short_sheet);
     session.set_turn_out_of_game(out_of_game(player_text));
     session.deal_dice_pool(POOL_PER_DIE);
     // Бросок игрока — итог по листу героя: мастер видит только итог (решения 25–26.11.2026).
     let (ask, player_text) = crate::ask::prepare(session, player_text);
     session.set_turn_ask(ask);
+    // Бросок героя в бою движок вносит сам (0.11.1): инициатива — в очередь, урон — по цели.
+    let player_text = match session.apply_hero_roll() {
+        Some(note) => format!("{player_text}\n[ДВИЖОК: {note}]"),
+        None => player_text,
+    };
     // Объявленный бросок живёт только до следующей заявки игрока (0.10.8): использован он или
     // нет — снимается; новый объявит мастер командой expect_roll в этом ходу.
     session.set_expected_roll(None);

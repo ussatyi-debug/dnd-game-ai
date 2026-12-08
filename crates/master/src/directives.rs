@@ -527,7 +527,30 @@ pub(crate) fn find_character(session: &Session, key: &str) -> Result<String, Str
         .find(|c| c.id == key)
         .or_else(|| party.iter().find(matches))
         .map(|c| c.id.clone())
-        .ok_or_else(|| format!("в отряде нет персонажа «{key}»"))
+        .ok_or_else(|| {
+            // Противник в бою — не член отряда (лог 08.12.2026: hp по «npc.arbalester»).
+            if session.in_combat() {
+                let foes: Vec<String> = session
+                    .combat()
+                    .map(|c| {
+                        c.fighters
+                            .iter()
+                            .filter(|f| f.party_id.is_empty())
+                            .map(|f| f.name.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !foes.is_empty() {
+                    return format!(
+                        "в отряде нет персонажа «{key}»; участники боя не из отряда — {}: урон им \
+пишет подписанный бросок [[урон > имя | урон: кто]] или бросок игрока (движок спишет сам), \
+состояние — {{\"cmd\":\"combat\",\"set\":{{\"name\":\"…\",\"status\":\"…\"}}}}",
+                        foes.join(", ")
+                    );
+                }
+            }
+            format!("в отряде нет персонажа «{key}»")
+        })
 }
 
 /// Заклинание по ID или по русскому названию.
@@ -706,11 +729,16 @@ fn run_global(session: &mut Session, name: &str, cmd: &Value) -> Option<Result<S
                 "long" => RestKind::Long,
                 other => return Err(format!("неизвестный отдых «{other}»")),
             };
-            let lines = session.master_rest(kind);
+            let (lines, xp) = session.master_rest(kind);
             let mut text = last_log(session);
             if !lines.is_empty() {
                 text.push_str(": ");
                 text.push_str(&lines.join("; "));
+            }
+            // Опыт по журналу выплатил отдых — отдельной строкой: её покажет игроку интерфейс.
+            if let Some(xp) = xp {
+                text.push('\n');
+                text.push_str(&xp);
             }
             Ok(text)
         })(),
@@ -796,6 +824,7 @@ fn run_global(session: &mut Session, name: &str, cmd: &Value) -> Option<Result<S
                 text: field("text"),
                 parent: field("parent"),
                 goal: (goal != GoalEdit::default()).then_some(goal),
+                group: field("group"),
             };
             if name == "new_card" {
                 engine(session.create_card(draft, false))?;
@@ -991,7 +1020,10 @@ fn run(session: &mut Session, cmd: &Value) -> Result<String, String> {
         }
         "item" => {
             let quantity = positive(cmd, "quantity")?;
-            if let Some(item) = opt_text(cmd, "add") {
+            // Оружие в инвентаре — в атаках листа (0.11.1): строки «⚔ …» покажет игроку
+            // интерфейс.
+            let mut weapons = Vec::new();
+            let text = if let Some(item) = opt_text(cmd, "add") {
                 engine(session.add_item(
                     &character,
                     item,
@@ -1000,15 +1032,22 @@ fn run(session: &mut Session, cmd: &Value) -> Result<String, String> {
                     opt_text(cmd, "category").unwrap_or(""),
                     opt_text(cmd, "notes").unwrap_or(""),
                 ))?;
+                let text = last_log(session);
+                weapons = session.weapon_attack_for_item(&character, item).unwrap_or_default();
+                text
             } else if let Some(item) = opt_text(cmd, "remove") {
                 engine(session.remove_item(&character, item, quantity.unwrap_or(1)))?;
+                let text = last_log(session);
+                weapons = session.drop_missing_weapon_attacks(&character).unwrap_or_default();
+                text
             } else if let Some(item) = opt_text(cmd, "move") {
                 let to = text_field(cmd, "to")?;
                 engine(session.move_item(&character, item, quantity.unwrap_or(0), to))?;
+                last_log(session)
             } else {
                 return Err("нужно поле «add», «remove» или «move»".into());
-            }
-            Ok(last_log(session))
+            };
+            Ok(std::iter::once(text).chain(weapons).collect::<Vec<_>>().join("\n"))
         }
         "move" => {
             let mut lines = Vec::new();
@@ -1060,7 +1099,8 @@ fn run(session: &mut Session, cmd: &Value) -> Result<String, String> {
 pub fn apply_directives(session: &mut Session, reply: &str) -> MasterTurn {
     let (text, blocks) = split(reply);
     let (text, now) = split_now(&text);
-    let before = session.checkpoint();
+    // Точка отмены — начало хода (до бросков игрока и мастера, 0.11.1), иначе — сейчас.
+    let before = session.take_turn_start();
     session.begin_turn_commands();
     // Ответ вне игры «((…))»: мир стоит — без сводки, команд, хода времени и счётчика боя.
     // Решает ответ мастера, а не заявка игрока.
@@ -1088,6 +1128,16 @@ pub fn apply_directives(session: &mut Session, reply: &str) -> MasterTurn {
     let actions = run_blocks(session, &blocks, false);
     if !text.trim().is_empty() {
         session.note_met_in_narration(&text);
+    }
+    // Попросил бросок словами, а expect_roll не прислал — движок объявит его сам по тексту
+    // (0.11.1): игрок увидит, что и какими кубами бросать.
+    if session.expected_roll().is_none() && crate::rolls::asks_player_roll(&text) {
+        if let Some(what) = crate::ask::roll_named_in(session, &text) {
+            let cmd = serde_json::json!({ "cmd": "expect_roll", "what": what });
+            if let Ok(line) = crate::ask::expect_roll(session, &cmd) {
+                session.log(format!("{line} — объявлен движком по тексту мастера"));
+            }
+        }
     }
     // Пропуски и пустые команды в список «отменить действия мастера» не идут.
     let summaries = actions

@@ -49,6 +49,7 @@ pub mod spellcasting;
 pub mod spells;
 pub mod tasks;
 pub mod treasury;
+pub mod weapons;
 
 pub use character::{
     ability_modifier, proficiency_bonus, Ability, AbilityLine, AbilityScores, Character,
@@ -89,7 +90,7 @@ pub use savegame::{LoadReport, SaveData, SavedCharacter};
 pub use session::{
     ChatLine, DicePool, ExpectedRoll, LuckyReroll, MasterMemo, Mood, PartyMember, PartyView,
     PlayerRoll, PlayerRollSource, RestResult, RestedCharacter, SaveState, Scene, Session, TurnAsk,
-    ENGINE_LOG_LIMIT, LUCKY_ID, MIN_SAVE_FORMAT, POOL_SIDES, SAVE_FORMAT_VERSION,
+    ENGINE_LOG_LIMIT, LUCKY_ID, MIN_SAVE_FORMAT, OPENING_TURNS, POOL_SIDES, SAVE_FORMAT_VERSION,
 };
 pub use sheet_edits::{SheetEdit, SheetProposal};
 pub use spellcasting::{
