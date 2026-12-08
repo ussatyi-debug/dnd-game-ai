@@ -174,6 +174,13 @@ pub(crate) fn attack_named<'a>(
     if q.contains("кулак") || q.contains("безоруж") {
         return attacks.iter().find(|a| fold(&a.name).contains("безоруж"));
     }
+    // Другое название оружия: «шпагой» — атака «Скимитар» (0.11.2).
+    if let dnd_engine::weapons::WeaponMatch::Found(w) = dnd_engine::weapons::weapon_for(name) {
+        let wname = fold(w.name);
+        if let Some(a) = attacks.iter().find(|a| fold(&a.name).contains(&wname)) {
+            return Some(a);
+        }
+    }
     let words: Vec<String> = q
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| w.chars().count() >= 4)

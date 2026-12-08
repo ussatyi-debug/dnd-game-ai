@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { placeName } from "../data/kb/index.ts";
+import { CLASS_BY_ID } from "../data/rules/classes/index.ts";
 import { formatGold, type PartyView, type RecruitInfo, type RecruitRequest, type XpStatus } from "../lib/engine";
 import { dayPart } from "../lib/dayParts.ts";
 
@@ -125,7 +126,7 @@ export default function PartyPanel({
             <div key={r.id} className="rounded-lg border border-gold/60 bg-gold/5 p-2 text-xs">
               <p>
                 Мастер предлагает принять в отряд: <span className="text-gold">{r.name}</span>
-                {r.class ? ` · ${r.class}` : ""} · до {r.level} ур.
+                {r.class ? ` · ${CLASS_BY_ID.get(r.class)?.name ?? r.class}` : ""} · до {r.level} ур.
               </p>
               {r.note && <p className="mt-1 text-muted">{r.note}</p>}
               <div className="mt-2 flex gap-2">
