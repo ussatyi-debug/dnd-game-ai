@@ -8,8 +8,10 @@ import type { ArmorData, WeaponData } from "../data/rules/types.ts";
 const fold = (t: string) => t.toLowerCase().replace(/ё/g, "е");
 const words = (t: string) => fold(t).split(/[^a-zа-я0-9]+/i).filter(Boolean);
 
-/** Другие названия оружия: основа слова → id (как в движке). */
+/** Другие названия оружия: основа слова → id (как в движке); основы через пробел — слова подряд. */
 const ALIASES: [string, string][] = [
+  ["больш топор", "greataxe"],
+  ["шпаг", "scimitar"],
   ["кинжал", "dagger"],
   ["нож", "dagger"],
   ["стилет", "dagger"],
@@ -45,16 +47,38 @@ const ARMOR_LONG = byLength(ARMOR);
 
 const contains = (key: string, name: string) => ` ${key} `.includes(` ${words(name).join(" ")} `);
 
+/** Одно слово в другой форме (как в движке): общее начало ≥ 5 букв (у коротких — всё слово без
+ *  последней буквы), окончания не длиннее трёх букв. */
+function sameWord(a: string, b: string): boolean {
+  let common = 0;
+  while (common < a.length && common < b.length && a[common] === b[common]) common++;
+  const need = Math.max(2, Math.min(5, Math.min(a.length, b.length) - 1));
+  return common >= need && a.length - common <= 3 && b.length - common <= 3;
+}
+
+/** Название в строке: из одного слова — точно, из нескольких — подряд в любой форме. */
+function hasName(ws: string[], name: string): boolean {
+  const n = words(name);
+  if (n.length === 0) return false;
+  if (n.length === 1) return ws.includes(n[0]!);
+  for (let i = 0; i + n.length <= ws.length; i++) {
+    if (n.every((part, j) => sameWord(ws[i + j]!, part))) return true;
+  }
+  return false;
+}
+
 /** Оружие по названию предмета: полное название, затем другие названия. */
 export function weaponFor(name: string): WeaponData | null {
   const ws = words(name);
   const key = ws.join(" ");
   if (!key || ws.some((w) => AMMO.some((a) => w.startsWith(a)))) return null;
-  const full = WEAPONS_LONG.find((w) => contains(key, w.name));
+  const full = WEAPONS_LONG.find((w) => hasName(ws, w.name));
   if (full) return full;
-  for (const [stem, id] of ALIASES) {
-    if (ws.some((w) => w.startsWith(stem) && w.length <= stem.length + 3 && !NOT_WEAPONS.has(w))) {
-      return WEAPONS.find((w) => w.id === id) ?? null;
+  const stemHit = (w: string, stem: string) => w.startsWith(stem) && w.length <= stem.length + 3 && !NOT_WEAPONS.has(w);
+  for (const [alias, id] of ALIASES) {
+    const stems = alias.split(" ");
+    for (let i = 0; i + stems.length <= ws.length; i++) {
+      if (stems.every((stem, j) => stemHit(ws[i + j]!, stem))) return WEAPONS.find((w) => w.id === id) ?? null;
     }
   }
   return null;

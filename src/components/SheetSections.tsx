@@ -346,6 +346,11 @@ export function StatusLine({ details }: { details: SheetDetails }) {
           )}
         </div>
       )}
+      {((details.death_successes ?? 0) > 0 || (details.death_failures ?? 0) > 0) && (
+        <div className="text-fumble">
+          Спасброски от смерти: {"✓".repeat(details.death_successes ?? 0) || "—"} {"✗".repeat(details.death_failures ?? 0)}
+        </div>
+      )}
       {dice && <div className="text-muted">Кости хитов: {dice}</div>}
     </div>
   );

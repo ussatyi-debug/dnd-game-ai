@@ -311,12 +311,17 @@ export function masterContext(
 }
 
 /** Двухшаговый ход: рассказ для игрока и команды, которые мастер всё же написал в нём. */
-export function masterNarration(
-  text: string,
-): Promise<{ text: string; written: string; no_changes: boolean; out_of_game?: boolean }> {
-  return call<{ text: string; written: string; no_changes: boolean; out_of_game?: boolean }>("master_narration", {
-    text,
-  });
+export interface MasterNarration {
+  text: string;
+  written: string;
+  no_changes: boolean;
+  out_of_game?: boolean;
+  /** Ответ вне игры: учёт, выполненный движком сразу («начисли опыт»). */
+  actions?: MasterAction[];
+}
+
+export function masterNarration(text: string): Promise<MasterNarration> {
+  return call<MasterNarration>("master_narration", { text });
 }
 
 /** Сообщение старого чата для поиска мастером (`query chat`). */
@@ -648,6 +653,9 @@ export interface SheetDetails {
   attunement_note: string;
   conditions: string[];
   exhaustion: number;
+  /** Спасброски от смерти на 0 хитов (0.11.2). */
+  death_successes?: number;
+  death_failures?: number;
   notes: string[];
   /** Ключи полей, изменённых игроком. */
   edited: string[];
@@ -795,6 +803,8 @@ export interface CustomCard {
   link?: string | null;
   /** Земля или город (группа в личной базе); пусто — интерфейс подберёт сам. */
   group?: string | null;
+  /** Место сцены, где карточка создана (0.11.2): по нему подбирается земля без `group`. */
+  place?: string | null;
 }
 
 export interface Goal {

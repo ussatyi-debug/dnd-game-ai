@@ -52,6 +52,7 @@ export default function DiceTray({ enabled, lucky, onRoll, onLuckyChange, onSend
   /** Номер текущей группы очереди; за концом очереди — лоток свободен. */
   const [step, setStep] = useState(0);
   const current = queue[step];
+  const queueDoneRef = useRef(false);
   // Новая очередь от мастера: лоток набирает первую группу.
   useEffect(() => {
     setStep(0);
@@ -59,6 +60,14 @@ export default function DiceTray({ enabled, lucky, onRoll, onLuckyChange, onSend
     if (first) {
       setDie(first.die);
       setCount(first.count);
+    } else if (queueDoneRef.current) {
+      // Очередь только что добросили — кубы лежат как упали, набор не трогаем.
+      queueDoneRef.current = false;
+    } else {
+      // Мастер ответил без новой просьбы — лоток снова 1 × d20: кубы прошлой просьбы (1d8
+      // урона) не путают следующий бросок (0.11.2: спасбросок от смерти брошен d6).
+      setDie("d20");
+      setCount(1);
     }
   }, [queue]);
 
@@ -102,7 +111,10 @@ export default function DiceTray({ enabled, lucky, onRoll, onLuckyChange, onSend
     if (next) {
       setDie(next.die);
       setCount(next.count);
-    } else onQueueDone();
+    } else {
+      queueDoneRef.current = true;
+      onQueueDone();
+    }
   }
 
   async function animate(throws: Throw[]) {

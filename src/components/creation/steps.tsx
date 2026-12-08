@@ -23,7 +23,7 @@ import { portraitUrl } from "../../data/rules/portraits.ts";
 import { SPECIES } from "../../data/rules/species.ts";
 import { startPlaces } from "../../data/kb/startPlaces.ts";
 import type { AbilityId } from "../../data/rules/types";
-import { levelLabel, type SpellData } from "../../data/spells/index.ts";
+import { levelLabel, SPELL_BY_ID, type SpellData } from "../../data/spells/index.ts";
 import {
   abilityBonuses,
   averageHitDie,
@@ -645,15 +645,21 @@ export function StepSpells({ draft, update, locks }: StepProps) {
         />
       ))}
       {choices.map((c) => (
-        <SpellPicker
-          key={c.key}
-          label={c.label}
-          count={c.count}
-          options={c.options}
-          value={pick(draft, c.key)}
-          onChange={setPick(update, c.key)}
-          lock={pickLock(locks, c.key, draft)}
-        />
+        <div key={c.key} className="space-y-1">
+          {c.always && c.always.length > 0 && (
+            <p className="text-xs text-muted">
+              Всегда подготовлены (сверх лимита): {c.always.map((id) => SPELL_BY_ID.get(id)?.name ?? id).join(", ")}.
+            </p>
+          )}
+          <SpellPicker
+            label={c.label}
+            count={c.count}
+            options={c.options}
+            value={pick(draft, c.key)}
+            onChange={setPick(update, c.key)}
+            lock={pickLock(locks, c.key, draft)}
+          />
+        </div>
       ))}
     </div>
   );

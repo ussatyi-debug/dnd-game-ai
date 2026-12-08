@@ -650,6 +650,36 @@ export interface SpellSlotChoice {
   label: string;
   count: number;
   options: SpellData[];
+  /** Всегда подготовленные (подкласс, класс): в выбор и в лимит не входят (0.11.2). */
+  always?: string[];
+}
+
+/** Всегда подготовленные заклинания класса и подкласса на уровне черновика (без «Магических
+ *  тайн» — их выбирает игрок). Места в подготовке не занимают. */
+export function classAlwaysSpells(d: Draft): string[] {
+  const r = resolve(d);
+  const cls = r.cls;
+  if (!cls) return [];
+  const always: string[] = [];
+  const sub = r.subclass;
+  for (const [lvl, list] of Object.entries(sub?.spells ?? {})) if (Number(lvl) <= d.level) always.push(...list);
+  if (sub?.spellsByOption) {
+    const opt = one(d, sub.spellsByOption.choice);
+    for (const [lvl, list] of Object.entries(opt ? (sub.spellsByOption.spells[opt] ?? {}) : {}))
+      if (Number(lvl) <= d.level) always.push(...list);
+  }
+  if (cls.id === "paladin" && d.level >= 2) always.push("divine-smite");
+  if (cls.id === "paladin" && d.level >= 5) always.push("find-steed");
+  if (cls.id === "ranger") always.push("hunters-mark");
+  if (cls.id === "druid") always.push("speak-with-animals");
+  return [...new Set(always)];
+}
+
+/** Убирает из выбранных к подготовке всегда подготовленные (старые черновики их выбирали). */
+export function dropAlwaysPicks(d: Draft): void {
+  const always = new Set(classAlwaysSpells(d));
+  const list = pick(d, "spells.list");
+  if (list.some((id) => always.has(id))) d.picks["spells.list"] = list.filter((id) => !always.has(id));
 }
 
 /** Магия героя: класса или подкласса (Мистический рыцарь, Мистический ловкач). */
@@ -687,7 +717,11 @@ export function spellChoices(d: Draft): SpellSlotChoice[] {
         options: SPELLS.filter((s) => s.level === 0 && onList(s, sc.spellClass)),
       });
     }
-    const leveled = SPELLS.filter((s) => s.level >= 1 && s.level <= maxLevel && lists.some((l) => onList(s, l)));
+    const always = new Set(classAlwaysSpells(d));
+    const leveled = SPELLS.filter(
+      (s) => s.level >= 1 && s.level <= maxLevel && lists.some((l) => onList(s, l)) && !always.has(s.id),
+    );
+    const alwaysNames = [...always].filter((id) => SPELL_BY_ID.has(id));
     const count = sc.prepared[d.level - 1] ?? 0;
     if (sc.preparation === "spellbook") {
       const book = columnNumber(r.cls, "Заклинаний в книге", d.level);
@@ -698,6 +732,7 @@ export function spellChoices(d: Draft): SpellSlotChoice[] {
         label: "Подготовленные заклинания",
         count,
         options: leveled.filter((s) => inBook.has(s.id)),
+        always: alwaysNames,
       });
     } else {
       out.push({
@@ -705,6 +740,7 @@ export function spellChoices(d: Draft): SpellSlotChoice[] {
         label: sc.preparation === "known" ? "Известные заклинания" : "Подготовленные заклинания",
         count,
         options: leveled,
+        always: alwaysNames,
       });
     }
     if (r.cls.id === "warlock") {
@@ -1430,21 +1466,13 @@ export function buildSpec(d: Draft, kind: "player" | "companion" = "player"): He
   // Заклинания класса.
   const sc = castingOf(r);
   if (cls && sc) {
-    const always: string[] = [];
+    const always: string[] = classAlwaysSpells(d);
     const sub = r.subclass;
-    for (const [lvl, list] of Object.entries(sub?.spells ?? {})) if (Number(lvl) <= d.level) always.push(...list);
-    if (sub?.spellsByOption) {
-      const opt = one(d, sub.spellsByOption.choice);
-      for (const [lvl, list] of Object.entries(opt ? (sub.spellsByOption.spells[opt] ?? {}) : {}))
-        if (Number(lvl) <= d.level) always.push(...list);
-    }
-    if (cls.id === "paladin" && d.level >= 2) always.push("divine-smite");
-    if (cls.id === "paladin" && d.level >= 5) always.push("find-steed");
-    if (cls.id === "ranger") always.push("hunters-mark");
-    if (cls.id === "druid") always.push("speak-with-animals");
     const lore = pick(d, "spells.lore");
     always.push(...lore);
-    const list = pick(d, "spells.list");
+    const fixed = new Set(always);
+    // Всегда подготовленные в подготовке места не занимают (0.11.2).
+    const list = pick(d, "spells.list").filter((id) => !fixed.has(id));
     const offList = list.filter((id) => !SPELL_BY_ID.get(id)?.classes.includes(sc.spellClass));
     const known = sc.preparation === "known" ? list : sc.preparation === "spellbook" ? pick(d, "spells.book") : [];
     const prepared = sc.preparation === "known" ? [] : list;
@@ -1887,6 +1915,7 @@ export function levelUpDraft(spec: HeroSpec): { draft: Draft; fromSheet: boolean
     d.kitLevel = saved.kitLevel ?? saved.level;
     d.level = level + 1;
     d.hpRolls.push(averageHitDie(die));
+    dropAlwaysPicks(d);
     return { draft: d, fromSheet: false, locks: picksOf(saved) };
   }
   const d = newDraft();
@@ -1902,5 +1931,6 @@ export function levelUpDraft(spec: HeroSpec): { draft: Draft; fromSheet: boolean
   d.appearance = spec.appearance;
   d.gender = spec.portrait.endsWith("-f") || spec.portrait.endsWith("_f") ? "f" : "m";
   picksFromSheet(d, spec, level);
+  dropAlwaysPicks(d);
   return { draft: d, fromSheet: true, locks: picksOf(d) };
 }

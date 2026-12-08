@@ -49,16 +49,42 @@ function lands(): Map<string, Set<string>> {
   return landIndex;
 }
 
-/** Земля карточки: своя (мастер указал), у связанной встроенной карточки или у встроенной
- *  карточки того же лица — по самому длинному слову имени, если оно ведёт в одну землю. */
+/** Земля по началам слов (4 буквы — «Нижней Гавани» = «Нижняя Гавань»): все значимые слова
+ *  места ведут в одну землю. */
+function landOfPlace(place: string): string | null {
+  const stems = (t: string) => nameWords(t).map((w) => w.slice(0, 4));
+  const want = stems(place);
+  if (want.length === 0) return null;
+  const groups = new Set<string>();
+  for (const e of KB_ENTRIES) {
+    if (!BY_LAND.has(`${e.layer}/${e.section}`) || !e.group) continue;
+    const own = stems(e.title);
+    // Встроенное место целиком названо в месте сцены («Нижняя Гавань» в «Портовый храм Нижней Гавани»).
+    if (own.length > 0 && own.every((w) => want.includes(w))) groups.add(e.group);
+  }
+  return groups.size === 1 ? ([...groups][0] ?? null) : null;
+}
+
+/** Земля карточки: своя (мастер указал), у связанной встроенной карточки, по месту сцены, где
+ *  карточку создали (0.11.2), или у встроенной карточки с тем же именем целиком. Догадка по
+ *  одному слову имени («стражник») уводила в чужую землю. */
 function landOf(c: CustomCard): string {
   const own = c.group?.trim();
   if (own) return own;
   const linked = c.link ? KB_BY_ID.get(c.link) : undefined;
   if (linked?.group && BY_LAND.has(`${linked.layer}/${linked.section}`)) return linked.group;
-  for (const w of nameWords(c.title).sort((a, b) => b.length - a.length)) {
-    const found = lands().get(w);
-    if (found && found.size === 1) return [...found][0] ?? OTHER_GROUP;
+  const place = c.place?.trim();
+  const byPlace = place ? (KB_BY_ID.get(place)?.group ?? landOfPlace(place)) : null;
+  if (byPlace) return byPlace;
+  const words = nameWords(c.title);
+  if (words.length > 0) {
+    const found = words.map((w) => lands().get(w));
+    const first = found[0];
+    if (first && first.size === 1 && found.every((f) => f && f.size === 1 && [...f][0] === [...first][0])) {
+      const group = [...first][0];
+      const exact = KB_ENTRIES.some((e) => e.group === group && nameWords(e.title).join(" ") === words.join(" "));
+      if (exact && group) return group;
+    }
   }
   return OTHER_GROUP;
 }
