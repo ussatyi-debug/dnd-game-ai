@@ -385,6 +385,7 @@ impl Session {
                     "{each} очков за раз — слишком много"
                 )));
             }
+            let pending: u32 = self.xp_log.iter().map(|n| n.xp).sum();
             let mut ready = Vec::new();
             for c in self.party.iter_mut().filter(|c| Self::earns_xp(c)) {
                 let xp = Self::xp_of(c).saturating_add(each);
@@ -403,7 +404,11 @@ impl Session {
                     }
                 }
             }
-            self.xp_log.clear();
+            // Начисление не меньше журнала — это выплата журнала; меньшее (награда за задание,
+            // «начисли 10») журнал не трогает (0.11.2: «+10 вне игры» стёр 350 опыта пометок).
+            if each >= pending {
+                self.xp_log.clear();
+            }
             Ok(XpAward { each, ready })
         })();
         let reason = reason.trim().to_string();
@@ -569,6 +574,16 @@ mod tests {
     use crate::resource::RestKind;
     use crate::rng::Xoshiro256;
     use crate::session::Session;
+
+    #[test]
+    fn small_award_keeps_the_log() {
+        let mut s = Session::demo(Xoshiro256::from_seed(1));
+        s.note_xp("бой у арки", 150).unwrap();
+        s.award_xp(10, "проверка").unwrap();
+        assert_eq!(s.xp_status().pending, 150);
+        s.award_xp(150, "журнал").unwrap();
+        assert_eq!(s.xp_status().pending, 0);
+    }
 
     #[test]
     fn award_reaches_everyone_and_clears_log() {
