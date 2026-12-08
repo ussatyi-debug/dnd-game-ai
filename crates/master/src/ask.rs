@@ -736,13 +736,10 @@ pub(crate) fn roll_named_in(session: &Session, text: &str) -> Option<String> {
     let story: Vec<&str> = text.lines().filter(|l| !l.trim_start().starts_with('>')).collect();
     let story = story.join(" ");
     let asks = ["брос", "кинь", "киньт", "провер", "спасброс"];
-    let sentence = story
-        .split(['.', '!', '?', '\n'])
-        .filter(|s| {
-            let f = fold(s);
-            asks.iter().any(|a| f.contains(a))
-        })
-        .next_back()?;
+    let sentence = story.split(['.', '!', '?', '\n']).rfind(|s| {
+        let f = fold(s);
+        asks.iter().any(|a| f.contains(a))
+    })?;
     let words: Vec<String> = fold(sentence)
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
