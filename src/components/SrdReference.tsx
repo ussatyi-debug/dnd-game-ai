@@ -10,6 +10,7 @@ import subclassesUrl from "../../data/rules/subclasses.json?url";
 import { CLASS_LABELS } from "../data/spells/index.ts";
 import { CLASSES } from "../data/rules/classes/index.ts";
 import { SpellText } from "./SpellCard";
+import { useKeepListScroll } from "../lib/listScroll";
 
 export type SrdKind = "monsters" | "items" | "feats" | "subclasses";
 
@@ -309,6 +310,7 @@ export default function SrdTab({ kind }: { kind: SrdKind }) {
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<Entry | null>(null);
+  const remember = useKeepListScroll(open);
 
   useEffect(() => {
     let alive = true;
@@ -352,7 +354,10 @@ export default function SrdTab({ kind }: { kind: SrdKind }) {
           <li key={e.id}>
             <button
               type="button"
-              onClick={() => setOpen(e)}
+              onClick={(ev) => {
+                remember(ev.currentTarget);
+                setOpen(e);
+              }}
               className="flex w-full items-baseline justify-between gap-2 py-1.5 text-left hover:text-gold"
             >
               <span>{e.name}</span>

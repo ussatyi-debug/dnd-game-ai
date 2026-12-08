@@ -2,8 +2,10 @@ import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { stripEngineBlocks, type SheetProposal, type UndoInfo } from "../lib/engine";
 import { gamePrefs, subscribeGamePrefs } from "../lib/gamePrefs";
+import { goodsNote } from "../lib/goods";
 import { isTaggedSpeech, stripSpeakerTag, ttsPlayer, type TtsState } from "../lib/tts";
 import CopyButton from "./CopyButton";
+import { PlayIcon } from "./PlayerIcons";
 
 /** Номер «сообщения» для озвучки ответа, который мастер ещё пишет. */
 export const LIVE_ID = -2;
@@ -117,9 +119,12 @@ function MasterLines({ text }: { text: string }) {
     } else if (trimmed === "") {
       blocks.push(<div key={i} className="h-2" />);
     } else {
+      // Товар-оружие или доспех в списке — урон и свойства из таблицы правил (0.11.1).
+      const note = goodsNote(line);
       blocks.push(
         <p key={i} className="whitespace-pre-wrap">
           {line.replace(/\*\*(.+?)\*\*/g, "$1")}
+          {note && <span className="block pl-3 text-xs text-muted">⚔ {note}</span>}
         </p>,
       );
     }
@@ -427,9 +432,9 @@ export default function ChatPanel({
                       data-speak={m.id}
                       onClick={() => onSpeak(m)}
                       aria-label="Озвучить ответ"
-                      className="rounded-md border border-edge px-2 py-1 text-xs text-muted hover:border-gold hover:text-parchment"
+                      className="inline-flex items-center gap-1 rounded-md border border-edge px-2 py-1 text-xs text-muted hover:border-gold hover:text-parchment"
                     >
-                      ▶ Озвучить
+                      <PlayIcon size={11} /> Озвучить
                     </button>
                     <CopyButton text={masterDisplayText(m.text)} label="📋 Копировать" />
                   </span>
@@ -499,7 +504,7 @@ export default function ChatPanel({
               show ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-4 opacity-0"
             }`}
           >
-            ▶
+            <PlayIcon size={18} />
           </button>
         );
       })()}

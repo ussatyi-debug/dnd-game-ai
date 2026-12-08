@@ -791,6 +791,10 @@ export interface CustomCard {
   parent?: string | null;
   /** Данные цели (раздел «Цели»). */
   goal?: Goal | null;
+  /** Карточка того же лица или места в другом слое. */
+  link?: string | null;
+  /** Земля или город (группа в личной базе); пусто — интерфейс подберёт сам. */
+  group?: string | null;
 }
 
 export interface Goal {

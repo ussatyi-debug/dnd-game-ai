@@ -742,7 +742,7 @@ pub(crate) fn roll_named_in(session: &Session, text: &str) -> Option<String> {
             let f = fold(s);
             asks.iter().any(|a| f.contains(a))
         })
-        .last()?;
+        .next_back()?;
     let words: Vec<String> = fold(sentence)
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())

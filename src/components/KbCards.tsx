@@ -1,7 +1,7 @@
 // Карточки базы, созданные по ходу игры: форма создания и правки.
 
 import { useState } from "react";
-import { KB_LAYERS, STATUS_LABEL, type KbEntry, type KbLayer, type KbStatus } from "../data/kb/index.ts";
+import { KB_BY_ID, KB_ENTRIES, KB_LAYERS, STATUS_LABEL, type KbEntry, type KbLayer, type KbStatus } from "../data/kb/index.ts";
 import { createCard, errorText, updateCard, type CustomCard } from "../lib/engine";
 
 const input =
@@ -11,13 +11,65 @@ function isStatus(s: string | null | undefined): s is KbStatus {
   return !!s && s in STATUS_LABEL;
 }
 
+/** Группа карточек, созданных по ходу игры, без земли (цели, заметки). */
+export const MADE_IN_GAME = "Создано по ходу игры";
+/** Люди и места, чью землю не узнать. */
+export const OTHER_GROUP = "Прочие";
+
+/** Разделы людей и мест: их карточки раскладываются по землям, как встроенные (06.12.2026). */
+const BY_LAND = new Set(["player/known", "world/npc", "world/locations", "world/factions"]);
+
+/** Звания и обращения — не имя: «мастер Бауэр» ищется по «Бауэр». */
+const TITLES = new Set(
+  "мастер барон баронесса госпожа господин десятник маркшейдер эмир рыцарь сэр леди граф графиня капитан магистр отец брат сестра сержант старик старуха матушка папаша лорд князь княгиня шейх шейха посол адмирал казначей аудитор полковник ротмистр судья прелат архиепископ герцог сенатор вице консул комендант староста"
+    .split(" "),
+);
+
+function nameWords(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/ё/g, "е")
+    .split(/[^a-zа-я0-9-]+/i)
+    .filter((w) => w.length >= 3 && !TITLES.has(w));
+}
+
+/** Слово имени → земли встроенных карточек людей и мест (строится один раз). */
+let landIndex: Map<string, Set<string>> | null = null;
+function lands(): Map<string, Set<string>> {
+  if (landIndex) return landIndex;
+  landIndex = new Map();
+  for (const e of KB_ENTRIES) {
+    if (!BY_LAND.has(`${e.layer}/${e.section}`) || !e.group) continue;
+    for (const w of nameWords(e.title)) {
+      const set = landIndex.get(w) ?? new Set<string>();
+      set.add(e.group);
+      landIndex.set(w, set);
+    }
+  }
+  return landIndex;
+}
+
+/** Земля карточки: своя (мастер указал), у связанной встроенной карточки или у встроенной
+ *  карточки того же лица — по самому длинному слову имени, если оно ведёт в одну землю. */
+function landOf(c: CustomCard): string {
+  const own = c.group?.trim();
+  if (own) return own;
+  const linked = c.link ? KB_BY_ID.get(c.link) : undefined;
+  if (linked?.group && BY_LAND.has(`${linked.layer}/${linked.section}`)) return linked.group;
+  for (const w of nameWords(c.title).sort((a, b) => b.length - a.length)) {
+    const found = lands().get(w);
+    if (found && found.size === 1) return [...found][0] ?? OTHER_GROUP;
+  }
+  return OTHER_GROUP;
+}
+
 /** Карточка из движка в виде карточки базы. */
 export function customEntry(c: CustomCard): KbEntry {
   return {
     id: c.id,
     layer: c.layer as KbLayer,
     section: c.section,
-    group: "Создано по ходу игры",
+    group: BY_LAND.has(`${c.layer}/${c.section}`) ? landOf(c) : MADE_IN_GAME,
     title: c.title,
     subtitle: c.subtitle || undefined,
     summary: c.summary,

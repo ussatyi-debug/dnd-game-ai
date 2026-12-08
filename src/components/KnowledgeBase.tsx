@@ -1,5 +1,5 @@
 import { currentCampaignId, STRANGE_ID } from "../lib/campaigns";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   KB_BY_ID,
   KB_LAYERS,
@@ -29,9 +29,10 @@ import {
 } from "../lib/engine";
 import { FullSheet, PartySection } from "./FullSheet";
 import KbArtifacts from "./KbArtifacts";
-import { CardForm, customEntry } from "./KbCards";
+import { CardForm, customEntry, MADE_IN_GAME, OTHER_GROUP } from "./KbCards";
 import { GoalPanel, MasterLock, MasterPasswordButton } from "./KbExtras";
 import { gmLocked, kbSeen, markKbSeen } from "../lib/kbState";
+import { useKeepListScroll } from "../lib/listScroll";
 import { LinkedText, NoteList, type CardOption, type CardTitle } from "./KbNotes";
 import Modal from "./Modal";
 
@@ -389,6 +390,8 @@ export default function KnowledgeBase({
   const [sectionId, setSectionId] = useState<string>(initialCardId ? "goals" : PARTY_SECTION.id);
   const [query, setQuery] = useState("");
   const [openId, setOpenId] = useState<string | null>(initialCardId);
+  const listAnchor = useRef<HTMLSpanElement | null>(null);
+  const remember = useKeepListScroll(openId);
   const [sheetId, setSheetId] = useState<string | null>(initialCharacterId);
   const [history, setHistory] = useState<string[]>([]);
   const [revealed, setRevealed] = useState<ReadonlySet<KbLayer>>(new Set(["player"]));
@@ -505,6 +508,8 @@ export default function KnowledgeBase({
     const entry = byId.get(id);
     if (!entry) return;
     if (openId) setHistory((h) => [...h, openId]);
+    // Из списка — запомнить место: «← Назад» вернёт туда же (08.12.2026).
+    else remember(listAnchor.current);
     // Связь может вести в другой слой — переключаемся вместе с ней (и открываем его спойлер:
     // игрок сам перешёл по ссылке).
     if (entry.layer !== layerId) {
@@ -544,8 +549,10 @@ export default function KnowledgeBase({
       if (e.layer !== layerId || e.section !== sectionId) continue;
       groups.set(e.group, [...(groups.get(e.group) ?? []), e]);
     }
-    // Закрытые цели — в конце.
-    return [...groups.entries()].sort((a, b) => Number(a[0] === CLOSED_GOALS) - Number(b[0] === CLOSED_GOALS));
+    // Закрытые цели, «Прочие» и «Создано по ходу игры» — в конце; остальные группы — по
+    // порядку встроенной базы (земли, появившиеся по ходу игры, — следом за ними).
+    const late = (g: string) => (g === CLOSED_GOALS ? 3 : g === OTHER_GROUP ? 2 : g === MADE_IN_GAME ? 1 : 0);
+    return [...groups.entries()].sort((a, b) => late(a[0]) - late(b[0]));
   }, [entries, layerId, sectionId]);
   const journalSection = layerId === "master" && sectionId === "journal";
   const chronicleSection = layerId === "player" && sectionId === "chronicle";
@@ -676,6 +683,7 @@ export default function KnowledgeBase({
         />
       ) : (
         <>
+          <span ref={listAnchor} className="hidden" aria-hidden />
           {layerId === "master" && (
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-fumble/40 bg-blood/20 px-4 py-2 text-xs">
               <span className="min-w-0 flex-1">{SPOILER_TEXT.master}</span>

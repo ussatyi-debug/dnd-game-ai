@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { BASICS, CONDITIONS, EXHAUSTION } from "../data/reference";
 import { WORLD_ENTRIES } from "../data/kb/world";
 import { CLASS_LABELS, levelLabel, SPELLS, SRD_ATTRIBUTION, type SpellData } from "../data/spells/index.ts";
+import { useKeepListScroll } from "../lib/listScroll";
 import Modal from "./Modal";
 import FeaturesTab from "./FeaturesReference";
 import SrdTab from "./SrdReference";
@@ -71,6 +72,7 @@ function SpellsTab() {
   const [ritual, setRitual] = useState(false);
   const [concentration, setConcentration] = useState<"" | "yes" | "no">("");
   const [open, setOpen] = useState<SpellData | null>(null);
+  const remember = useKeepListScroll(open);
 
   const list = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -133,7 +135,10 @@ function SpellsTab() {
           <li key={s.id}>
             <button
               type="button"
-              onClick={() => setOpen(s)}
+              onClick={(ev) => {
+                remember(ev.currentTarget);
+                setOpen(s);
+              }}
               className="flex w-full items-baseline justify-between gap-2 rounded-md border border-edge px-3 py-2 text-left hover:border-gold/60"
             >
               <span>

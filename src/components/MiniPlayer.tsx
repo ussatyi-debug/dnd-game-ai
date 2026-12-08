@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ttsPlayer, type TtsState } from "../lib/tts";
+import { PauseIcon, PlayIcon, RestartIcon, StopIcon } from "./PlayerIcons";
 
 export default function MiniPlayer({ onError }: { onError: (text: string) => void }) {
   const [state, setState] = useState<TtsState | null>(null);
@@ -27,13 +28,13 @@ export default function MiniPlayer({ onError }: { onError: (text: string) => voi
         aria-label={paused ? "Продолжить" : "Пауза"}
         className={button}
       >
-        {paused ? "▶" : "⏸"}
+        {paused ? <PlayIcon /> : <PauseIcon />}
       </button>
       <button type="button" onClick={() => ttsPlayer.stop()} aria-label="Стоп" className={button}>
-        ⏹
+        <StopIcon />
       </button>
       <button type="button" onClick={() => ttsPlayer.restart()} aria-label="Заново" className={button}>
-        ⟲
+        <RestartIcon />
       </button>
       <div className="min-w-0 flex-1">
         <div className="truncate text-xs text-parchment">{state.label}</div>

@@ -193,6 +193,8 @@ export function promptSize(
 /** Учёт токенов одного шага хода — то, что приходит от движка вместе с ответом мастера. */
 export interface StepUsage {
   provider?: string;
+  /** Модель шага: у Claude цена чтения кэша зависит от модели. */
+  model?: string;
   prompt_tokens: number | null;
   prompt_chars: number;
   cached_tokens: number | null;
@@ -205,14 +207,23 @@ export interface StepUsage {
 
 /**
  * Во сколько обходится токен кэша относительно обычного входа: чтение и запись. Claude —
- * часовой кэш (чтение 0,1×, запись 2×); OpenAI — чтение около 0,1×, запись бесплатно;
- * Gemini — чтение около 0,25×. Остальные провайдеры кэш не продают отдельно.
+ * часовой кэш (запись 2×; чтение по модели — см. `claudeCacheRead`); OpenAI — чтение около
+ * 0,1×, запись бесплатно; Gemini — чтение около 0,25×. Остальные провайдеры кэш не продают.
  */
 const CACHE_PRICE: Record<string, { read: number; write: number }> = {
   anthropic: { read: 0.1, write: 2 },
   openai: { read: 0.1, write: 1 },
   gemini: { read: 0.25, write: 1 },
 };
+
+/** Чтение кэша Claude по прайсу Anthropic (декабрь 2026): Fable/Mythos 5.x — 0,025×,
+ *  Opus и Sonnet 5.5 — 0,05×, остальные — 0,1×. */
+function claudeCacheRead(model: string | undefined): number {
+  const m = model ?? "";
+  if (/(fable|mythos)-5-[12]/.test(m)) return 0.025;
+  if (/(opus|sonnet)-5-5/.test(m)) return 0.05;
+  return 0.1;
+}
 
 const fmt = (n: number) => Math.round(n).toLocaleString("ru-RU");
 
@@ -225,7 +236,8 @@ export function usageLine(u: StepUsage): string {
   const read = u.cached_tokens ?? 0;
   const write = u.cache_write_tokens ?? 0;
   const fresh = u.fresh_tokens ?? (u.prompt_tokens === null ? null : Math.max(0, u.prompt_tokens - read - write));
-  const price = CACHE_PRICE[u.provider ?? ""] ?? { read: 1, write: 1 };
+  const base = CACHE_PRICE[u.provider ?? ""] ?? { read: 1, write: 1 };
+  const price = u.provider === "anthropic" ? { ...base, read: claudeCacheRead(u.model) } : base;
   const parts: string[] = [];
   if (fresh !== null) parts.push(`свежих ${fmt(fresh)}`);
   if (read > 0) parts.push(`из кэша ${fmt(read)}`);
@@ -235,6 +247,10 @@ export function usageLine(u: StepUsage): string {
   if (fresh !== null) {
     const cost = fresh + read * price.read + write * price.write;
     parts.push(`цена входа ≈ ${fmt(cost)} ток.`);
+  }
+  // Haiku 5.5: запрос длиннее 100 тыс. токенов стоит впятеро дороже.
+  if (/haiku-5-5/.test(u.model ?? "") && (u.prompt_tokens ?? 0) > 100_000) {
+    parts.push("⚠ дорогой тариф Haiku (запрос > 100 тыс.)");
   }
   return parts.join(" · ");
 }
