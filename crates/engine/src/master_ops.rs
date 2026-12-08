@@ -303,6 +303,17 @@ impl Session {
                     let absorbed = n.min(hp.temporary);
                     hp.temporary -= absorbed;
                     hp.current = hp.current.saturating_sub(n - absorbed);
+                    // 0 хитов — «Без сознания» в листе (0.11.2: мастер не всегда отмечал).
+                    if hp.current == 0
+                        && !was_down
+                        && !c
+                            .profile
+                            .conditions
+                            .iter()
+                            .any(|x| x.to_lowercase().contains("без сознания"))
+                    {
+                        c.profile.conditions.push("Без сознания".into());
+                    }
                     // Урон на 0 хитов — провал спасброска от смерти (0.11.2).
                     if was_down && n > absorbed {
                         c.profile.death_failures = (c.profile.death_failures + 1).min(3);
@@ -318,10 +329,12 @@ impl Session {
                 }
                 HpChange::Heal(n) => {
                     hp.current = (hp.current + n).min(hp.max);
-                    // Лечение поднимает с 0 хитов: счёт спасбросков от смерти сброшен.
+                    // Лечение поднимает с 0 хитов: счёт спасбросков от смерти сброшен, герой в
+                    // сознании.
                     if was_down {
                         c.profile.death_successes = 0;
                         c.profile.death_failures = 0;
+                        c.profile.conditions.retain(|x| !x.to_lowercase().contains("без сознания"));
                     }
                     format!("лечение {n}")
                 }

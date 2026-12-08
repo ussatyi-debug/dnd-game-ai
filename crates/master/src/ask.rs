@@ -832,6 +832,23 @@ pub fn expect_roll(session: &mut Session, cmd: &Value) -> Result<String, String>
     };
     let sheet = crate::rolls::hero_roll_at(session, &what, level)?;
     let mut dice = dice_kind(text_of(cmd, "dice"))?;
+    // Кубы урона и лечения — по листу (0.11.2: «Священное пламя» на 4 уровне — 2d8 от мастера).
+    // Вдвое больше кубов по листу — крит, его мастер объявляет сам.
+    let mut dice_note = String::new();
+    if !sheet.d20 && !sheet.dice.is_empty() && !dice.is_empty() && dice != sheet.dice {
+        let parts = |d: &str| -> Option<(u32, u32)> {
+            let (n, s) = d.split_once('d')?;
+            Some((if n.is_empty() { 1 } else { n.parse().ok()? }, s.parse().ok()?))
+        };
+        let crit = matches!(
+            (parts(&dice), parts(&sheet.dice)),
+            (Some((n, s)), Some((m, t))) if s == t && n == 2 * m
+        );
+        if !crit {
+            dice_note = format!(" (кубы по листу: {}, не {dice})", sheet.dice);
+            dice = sheet.dice.clone();
+        }
+    }
     if dice.is_empty() && !sheet.d20 {
         dice = sheet.dice.clone();
     }
@@ -858,7 +875,8 @@ pub fn expect_roll(session: &mut Session, cmd: &Value) -> Result<String, String>
         _ => "",
     };
     let aim = if target.is_empty() { String::new() } else { format!(" → {target}") };
-    let mut line = format!("Объявлен бросок игрока: {}{aim} ({kind}{times}{mode})", sheet.label);
+    let mut line =
+        format!("Объявлен бросок игрока: {}{aim} ({kind}{times}{mode}){dice_note}", sheet.label);
     // Урон заклинания со спасброском, а спасбросок цели в этом ходу не брошен (0.11.2: второе
     // «Священное пламя» — «огонь накрывает его» без броска).
     if session.in_combat() && !session.foe_saved_this_turn() {
@@ -1085,8 +1103,14 @@ mod tests {
                 crate::rolls::hero_roll(&s, &w).ok().filter(|r| !r.dice.is_empty()).map(|r| (w, r))
             })
             .expect("у героя есть атака с кубами урона");
-        declare(&mut s, json!({"cmd":"expect_roll","what": what,"dice":"2d6"}));
-        assert_eq!(s.expected_roll().unwrap().dice, "2d6");
+        // Кубы не по листу заменяются листом (0.11.2); вдвое больше — крит, остаётся.
+        declare(&mut s, json!({"cmd":"expect_roll","what": what,"dice":"3d12"}));
+        assert_eq!(s.expected_roll().unwrap().dice, sheet.dice);
+        let (n, sides) = sheet.dice.split_once('d').unwrap();
+        let crit = format!("{}d{sides}", 2 * n.parse::<u32>().unwrap());
+        assert!(sides.parse::<u32>().unwrap() >= 5, "{}", sheet.dice);
+        declare(&mut s, json!({"cmd":"expect_roll","what": what,"dice": crit}));
+        assert_eq!(s.expected_roll().unwrap().dice, crit);
         let roll = read(&s, "4 и 5").roll.unwrap();
         assert_eq!((roll.dice.clone(), roll.total()), (vec![4, 5], 9 + sheet.modifier));
         assert!(!roll.d20);

@@ -876,6 +876,24 @@ impl Session {
             combat.push_log(line.clone());
             Ok(line)
         })();
+        // Вступил посреди боя, когда герой уже в очереди, — инициативу бросает движок (0.11.2:
+        // мастер написал «о его инициативе позаботится движок», а бросать было некому).
+        let hero_rolled = self
+            .party
+            .iter()
+            .find(|c| c.kind == CharacterKind::Player)
+            .is_some_and(|c| self.initiative_of(&c.name).is_some());
+        let result = match result {
+            Ok(line) if hero_rolled => {
+                let rolled = self.roll_missing_initiative();
+                if rolled.is_empty() {
+                    Ok(line)
+                } else {
+                    Ok(format!("{line}; инициатива (движок, d20): {}", rolled.join(", ")))
+                }
+            }
+            other => other,
+        };
         self.logged(result, Clone::clone, || "участники боя".into())
     }
 
