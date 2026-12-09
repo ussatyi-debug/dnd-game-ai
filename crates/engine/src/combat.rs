@@ -340,6 +340,10 @@ pub struct Combat {
     /// названной цели (0.11.2: урон «Священного пламени» ушёл тому, кого бил «Духовным оружием»).
     #[cfg_attr(feature = "serde", serde(default))]
     pub last_foe_save: Option<(String, u64)>,
+    /// Ход мастера, в котором бой открыт (0.12.0): в первом раунде до героя ходят только те, чья
+    /// инициатива выше.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub opened_turn: u64,
 }
 
 /// Бюджет опыта на персонажа по таблице сложности боя 2024 года (уровни 1–20):
@@ -1117,6 +1121,7 @@ impl Session {
             location: self.scene.location.clone(),
             fighters: self.party_fighters(),
             draft,
+            opened_turn: self.master_turn,
             ..Combat::default()
         }
     }

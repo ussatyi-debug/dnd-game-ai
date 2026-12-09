@@ -621,7 +621,19 @@ impl Session {
     /// а у бойца с готовыми атаками нет ни метки, ни «ждёт». Строка для заявки повтора; `None` —
     /// повтор не нужен (ход оборвался на броске героя, все сходили).
     pub fn prepared_reask(&self, text: &str) -> Option<String> {
-        let (silent, _) = self.prepared_missing();
+        let (mut silent, _) = self.prepared_missing();
+        // Первый раунд: до первого хода героя ходят только те, чья инициатива выше (прогон 0.12.0:
+        // герой с инициативой 18 — тролли ещё не ходили, повтор был ложным).
+        let first_round =
+            self.combat.as_ref().is_some_and(|c| self.master_turn <= c.opened_turn + 1);
+        if first_round {
+            let order = self.initiative_order();
+            let hero = self.party.iter().find(|c| c.kind == CharacterKind::Player)?;
+            let init =
+                |name: &str| order.iter().find(|(n, _)| same_name(n, &fold(name))).map(|(_, v)| *v);
+            let hero_init = init(&hero.name)?;
+            silent.retain(|f| init(f).is_some_and(|v| v > hero_init));
+        }
         if silent.is_empty() {
             return None;
         }
@@ -747,11 +759,40 @@ mod tests {
             s.prepared_missing().0,
             vec![corvus.clone(), "Тролль".into(), "Тролль 2".into()]
         );
+        // Не первый раунд: молчат все, кто не сходил.
+        s.combat.as_mut().unwrap().opened_turn = 0;
+        s.master_turn = 5;
+        s.prepared.as_mut().unwrap().turn = 5;
         assert!(s.prepared_reask("Тролль рычит. Никис, ваш ход.").unwrap().contains("Тролль 2"));
         assert!(s.prepared_reask("Бросьте урон.").is_none());
         assert!(s.resolve_prepared("Тролль 2: ждёт").unwrap().is_ok());
         assert!(s.resolve_prepared("Корвус: а1 → Тролль 2").unwrap().is_ok());
         assert_eq!(s.prepared_missing().0, vec!["Тролль".to_string()]);
+    }
+
+    #[test]
+    fn first_round_reask_only_for_those_faster_than_the_hero() {
+        let mut s = session();
+        s.start_combat(
+            vec![troll(), NewFighter { name: "Тролль 2".into(), ..troll() }],
+            false,
+            &[],
+        )
+        .unwrap();
+        let hero = s.party().iter().find(|c| c.kind == CharacterKind::Player).unwrap().name.clone();
+        s.note_initiative(&hero, 15);
+        s.note_initiative("Тролль", 18);
+        s.note_initiative("Тролль 2", 9);
+        s.note_initiative("Корвус «Немой»", 4);
+        s.prepare_attacks();
+        let note = s.prepared_reask("Никис, ваш ход.").unwrap();
+        assert!(note.contains("Тролль —") || note.contains("сходили: Тролль "), "{note}");
+        assert!(!note.contains("Тролль 2") && !note.contains("Корвус"), "{note}");
+        // Без инициативы героя в первом раунде — не переспрашиваем.
+        let mut s = session();
+        s.start_combat(vec![troll()], false, &[]).unwrap();
+        s.prepare_attacks();
+        assert!(s.prepared_reask("Ваш ход.").is_none());
     }
 
     #[test]
