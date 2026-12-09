@@ -1532,6 +1532,19 @@ mod tests {
     }
 
     #[test]
+    fn combat_closes_when_no_foe_is_standing() {
+        let mut s = session();
+        s.start_combat(vec![foe("Вор", 9), foe("Громила", 20)], false, &[]).unwrap();
+        s.set_fighter("Вор", FighterStatus::Surrendered).unwrap();
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        assert!(s.in_combat(), "Громила ещё на ногах");
+        s.set_fighter("Громила", FighterStatus::Fled).unwrap();
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        assert!(!s.in_combat());
+        assert!(s.battle_unrewarded());
+    }
+
+    #[test]
     fn fighter_found_by_ordinal_word() {
         let mut s = session();
         s.start_combat(

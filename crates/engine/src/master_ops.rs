@@ -169,6 +169,19 @@ impl Session {
         self.turn_start.take().unwrap_or_else(|| self.checkpoint())
     }
 
+    /// Все противники выбыли (без сознания, мертвы, бежали, сдались), а бой открыт — движок
+    /// закрывает его сам (0.11.2, Haiku отметил сдачу, но combat end не прислал).
+    fn close_finished_combat(&mut self) {
+        use crate::combat::{FighterStatus, Side};
+        let done = self.combat.as_ref().is_some_and(|c| {
+            let mut foes = c.fighters.iter().filter(|f| f.side == Side::Foe).peekable();
+            foes.peek().is_some() && foes.all(|f| f.status != FighterStatus::Active)
+        });
+        if done {
+            let _ = self.end_combat("", Some("противников на ногах не осталось"));
+        }
+    }
+
     /// Бой закрыт, а мастер третий ход не оставил пометку опыта (0.11.2, Haiku дважды пропустил
     /// напоминание): пометку по бестиарию пишет движок — опыт противников, поделённый на отряд.
     fn reward_forgotten_battle(&mut self) {
@@ -217,6 +230,7 @@ impl Session {
         }
         self.turns_since_time += 1;
         self.opening_turns = self.opening_turns.saturating_sub(1);
+        self.close_finished_combat();
         self.tick_combat();
         self.cool_down_battle();
         // Бой кончился (победой, бегством, переговорами) — нужна пометка опыта.
