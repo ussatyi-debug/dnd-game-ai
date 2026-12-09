@@ -776,9 +776,19 @@ impl Session {
         let Ok(c) = self.character(hero_id) else { return (20, None) };
         let name = label.split_once(':').map_or(label, |(_, rest)| rest);
         let name = fold(name.split('→').next().unwrap_or(name).trim());
-        let spell = !name.is_empty()
-            && crate::spells::all_spells().iter().any(|s| fold(s.name) == name)
-            && !c.profile.attacks.iter().any(|a| fold(&a.name) == name);
+        if name.is_empty() {
+            return c.crit_threshold(false);
+        }
+        // Атака листа решает сама: с заклинателем (`caster_id`) — заклинание («Мистический
+        // заряд» Никиса), без — оружие. Нет такой атаки — по книге заклинаний.
+        let named = |n: &str| {
+            let n = fold(n);
+            !n.is_empty() && name.starts_with(&n)
+        };
+        let spell = match c.profile.attacks.iter().find(|a| named(&a.name)) {
+            Some(a) => a.caster_id.is_some(),
+            None => crate::spells::all_spells().iter().any(|s| named(s.name)),
+        };
         c.crit_threshold(spell)
     }
 
@@ -1883,6 +1893,15 @@ mod tests {
         s.commit_master_turn(s.checkpoint(), Vec::new());
         hero_roll(&mut s, "атака: Кинжал", true, 19, 5);
         assert!(s.apply_hero_roll().unwrap().contains("на кубе 19 — не крит"));
+        // Заклинание из атак листа (с заклинателем) — тоже по Окуляру, с уточнением луча.
+        let mut blast = s.character(&id).unwrap().profile.attacks[0].clone();
+        blast.name = "Мистический заряд".into();
+        blast.caster_id = Some("warlock".into());
+        s.character_mut(&id).unwrap().profile.attacks.push(blast);
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        hero_roll(&mut s, "атака: Мистический заряд (луч 2) → Арбалетчик", true, 19, 5);
+        let note = s.apply_hero_roll().unwrap();
+        assert!(note.contains("крит (Великий Окуляр)"), "{note}");
     }
 
     #[test]
