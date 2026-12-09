@@ -1141,6 +1141,14 @@ impl Session {
         } else {
             self.log(format!("{label}: восстановлено ресурсов — {restored}{hp}"));
         }
+        // Короткий отдых — час (0.11.2: Haiku отдыхал час в караульной, а часы стояли на 11:20).
+        // Мастер в этом ходу уже двигал время — не трогаем.
+        if kind == RestKind::Short && self.turns_since_time > 0 && self.scene.time.is_some() {
+            let change = SceneChange { advance: Some(60), ..SceneChange::default() };
+            if self.change_scene(change).is_ok() {
+                self.log(format!("После отдыха: {}", self.scene.time_shown()));
+            }
+        }
         // Ночной сон двигает часы до утра (0.11.2, Haiku: «ночь проходит тихо», а сцена осталась
         // в 23:00 Дня 20). Время сцены днём — мастер уже назвал утро: не трогаем.
         if kind == RestKind::Long {
@@ -1544,6 +1552,19 @@ mod tests {
         let (lines, _) = s.master_rest(RestKind::Long);
         assert!(lines.iter().any(|l| l.contains("Везунчик")));
         assert!(s.engine_log().last().unwrap().starts_with("Длительный отдых"));
+    }
+
+    #[test]
+    fn short_rest_takes_an_hour() {
+        let mut s = session();
+        s.change_scene(SceneChange { time: Some("10:00".into()), ..SceneChange::default() })
+            .unwrap();
+        // Время задано в этом ходу — отдых его не двигает.
+        s.master_rest(RestKind::Short);
+        assert_eq!(s.scene().time.as_deref(), Some("10:00"));
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        s.master_rest(RestKind::Short);
+        assert_eq!(s.scene().time.as_deref(), Some("11:00"));
     }
 
     #[test]

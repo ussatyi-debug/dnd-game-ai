@@ -674,11 +674,13 @@ impl Session {
         }
     }
 
-    /// Лечение члена отряда, уже записанное движком по броску игрока в этом ходу.
+    /// Лечение члена отряда, уже записанное движком по броску игрока в этом ходу. `hp heal` не
+    /// больше записанного — тот же бросок: Haiku после кости хитов 5 + 2 = 7 прислал ещё
+    /// «heal 5» (число на кубе), и хиты выросли дважды (0.11.2).
     pub fn hero_heal_already_applied(&self, id: &str, amount: u32) -> bool {
         self.hero_roll_applied.as_ref().is_some_and(|d| {
             d.turn == self.master_turn
-                && d.heal.as_ref().is_some_and(|(h, n)| h == id && *n == amount)
+                && d.heal.as_ref().is_some_and(|(h, n)| h == id && amount <= *n)
         })
     }
 
