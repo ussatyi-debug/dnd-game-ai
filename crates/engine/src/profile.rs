@@ -268,6 +268,12 @@ pub struct Profile {
     pub death_successes: u8,
     #[cfg_attr(feature = "serde", serde(default))]
     pub death_failures: u8,
+    /// Мёртв: раундов с гибели (ход мастера, где действовали противники или спутники, — раунд;
+    /// вне боя — каждый ход) и день с минутой гибели — срок «Возрождения» (0.11.3).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub dead_rounds: Option<u32>,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub dead_at: Option<(u32, Option<u32>)>,
 }
 
 /// Строка спасброска.

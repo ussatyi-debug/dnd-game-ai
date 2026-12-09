@@ -414,11 +414,18 @@ impl Session {
         let mut healed = None;
         let mut shown = None;
         let note = if label.starts_with("кость хит") {
-            // Кость хитов (0.11.2): тратится одна, хиты растут на итог.
-            Some(match self.spend_hit_die(&hero_id, 0, total) {
+            // Кости хитов (0.11.2): сколько кубов брошено, столько и тратится (0.11.3), хиты растут
+            // на итог.
+            let count = u32::try_from(roll.each.len()).unwrap_or(1).max(1);
+            Some(match self.spend_hit_die(&hero_id, 0, count, total) {
                 Ok(line) => {
                     healed = Some((hero_id.clone(), u32::try_from(total.max(0)).unwrap_or(0)));
-                    shown = Some(format!("кость хитов: {hero} — +{total} хитов"));
+                    let what = if count > 1 {
+                        format!("кости хитов ({count})")
+                    } else {
+                        "кость хитов".into()
+                    };
+                    shown = Some(format!("{what}: {hero} — +{total} хитов"));
                     format!("{line} — записано движком, команду hp не присылай")
                 }
                 Err(e) => e.to_string(),
@@ -1381,6 +1388,9 @@ impl Session {
         let hero_acts = self.party.iter().any(|c| {
             c.kind == crate::character::CharacterKind::Player && fold(&c.name) == fold(actor)
         });
+        if !hero_acts && !actor.trim().is_empty() {
+            self.turn_others_acted = true;
+        }
         let combat = self.combat.as_mut()?;
         // Спасбросок противника — цель урона заклинания героя; атака героя — новая цель.
         if kind == CombatRollKind::Save {
@@ -1818,7 +1828,12 @@ mod tests {
         let bandit = NewFighter { xp: 50, ..foe("Бандит", 11) };
         s.start_combat(vec![bandit], false, &[]).unwrap();
         s.end_combat("победа", None).unwrap();
-        let party = u32::try_from(s.party().len()).unwrap();
+        // Фамильяр опыта не получает — делится на остальных.
+        let party =
+            u32::try_from(s.party().iter().filter(|c| c.kind != CharacterKind::Familiar).count())
+                .unwrap();
+        assert!(party < u32::try_from(s.party().len()).unwrap(), "в отряде Никиса есть фамильяр");
+        assert_eq!(s.xp_sharers(), party);
         for turn in 1..=3 {
             assert!(s.xp_log.is_empty(), "ход {turn}: рано");
             let before = s.checkpoint();
@@ -2148,6 +2163,61 @@ mod tests {
         assert!(note.contains("кость хитов"), "{note}");
         assert_eq!(s.character(&id).unwrap().profile.hit_dice[0].current, before - 1);
         assert_eq!(s.character(&id).unwrap().hit_points.current, 11);
+        // Две кости одним броском («2d8: 1 + 4», ТЕЛ +2) — тратятся обе, ТЕЛ к каждой (0.11.3).
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        let roll = crate::session::PlayerRoll {
+            label: "кость хитов".into(),
+            dice: vec![1, 4],
+            each: vec![1, 4],
+            modifier: 2,
+            ..Default::default()
+        };
+        s.set_turn_ask(crate::session::TurnAsk { roll: Some(roll), ..Default::default() });
+        let note = s.apply_hero_roll().unwrap();
+        assert!(note.contains("кости хитов (2)"), "{note}");
+        assert_eq!(s.character(&id).unwrap().profile.hit_dice[0].current, before - 3);
+        assert_eq!(s.character(&id).unwrap().hit_points.current, 20);
+        // Брошено больше, чем осталось, — отказ, кости и хиты не тронуты.
+        s.character_mut(&id).unwrap().profile.hit_dice[0].current = 1;
+        assert!(s.spend_hit_die(&id, 0, 2, 9).is_err());
+        assert_eq!(s.character(&id).unwrap().profile.hit_dice[0].current, 1);
+    }
+
+    #[test]
+    fn revivify_window_counts_rounds_since_death() {
+        let mut s = session();
+        let mate = s
+            .party()
+            .iter()
+            .find(|c| c.kind == CharacterKind::Companion)
+            .map(|c| c.id.clone())
+            .unwrap();
+        s.start_combat(vec![foe("Тролль", 94)], false, &[]).unwrap();
+        crate::master_ops::mark_dead(&mut s.character_mut(&mate).unwrap().profile);
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        let name = s.character(&mate).unwrap().name.clone();
+        let line = s.revival_lines().join("\n");
+        assert!(line.contains(&name) && line.contains("около 0 раунд"), "{line}");
+        // Ход, где действовал только герой, — не раунд; ход тролля — раунд.
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        assert!(s.revival_lines()[0].contains("около 0 раунд"));
+        for _ in 0..4 {
+            s.note_combat_roll(CombatRollKind::Attack, "Тролль", &name, 15, "Тролль бьёт");
+            s.commit_master_turn(s.checkpoint(), Vec::new());
+        }
+        assert!(s.revival_lines()[0].contains("около 4 раунд"), "{:?}", s.revival_lines());
+        assert!(s.revival_lines()[0].contains("ещё вернёт"));
+        // Вне боя — каждый ход; одиннадцатый — поздно.
+        s.end_combat("победа", None).unwrap();
+        for _ in 0..7 {
+            s.commit_master_turn(s.checkpoint(), Vec::new());
+        }
+        assert!(s.revival_lines()[0].contains("уже не поможет"), "{:?}", s.revival_lines());
+        // Ожил — строки нет, отметка снята.
+        s.character_mut(&mate).unwrap().profile.conditions.clear();
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        assert!(s.revival_lines().is_empty());
+        assert_eq!(s.character(&mate).unwrap().profile.dead_rounds, None);
     }
 
     #[test]

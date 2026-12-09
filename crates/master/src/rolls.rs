@@ -459,6 +459,24 @@ fn spell_dice(meta: &dnd_engine::SpellMeta, level: u8, hero_level: u32) -> (Stri
     (dice, i32::try_from(bonus).unwrap_or(0))
 }
 
+/// Зелье лечения по названию (правила 2024): название, кубы и прибавка. «Большое» и «большее»,
+/// «исцеление» и «лечение» — одно и то же.
+fn potion_heal(name: &str) -> Option<(&'static str, &'static str, i32)> {
+    let n = fold(name);
+    if !n.contains("зель") || !(n.contains("лечен") || n.contains("исцел")) {
+        return None;
+    }
+    Some(if n.contains("высш") {
+        ("Зелье высшего лечения", "10d4", 20)
+    } else if n.contains("превосход") {
+        ("Зелье превосходного лечения", "8d4", 8)
+    } else if n.contains("больш") {
+        ("Зелье большого лечения", "4d4", 4)
+    } else {
+        ("Зелье лечения", "2d4", 2)
+    })
+}
+
 /// Бросок героя, как [`hero_roll`], с кругом ячейки для заклинания (0 — по листу).
 pub(crate) fn hero_roll_at(session: &Session, what: &str, level: u8) -> Result<SheetRoll, String> {
     let mut roll = sheet_roll(session, what, level)?;
@@ -550,6 +568,20 @@ fn sheet_roll(session: &Session, what: &str, level: u8) -> Result<SheetRoll, Str
                 dice,
                 exhausted: false,
             });
+        }
+        // Зелье лечения (0.11.3: «лечение: Зелье превосходного исцеления» шло в отказ — мастер
+        // трижды просил бросок, которого не было, зелье пропало). В листе его нет и не нужно:
+        // мастер мог списать флакон в том же ходу.
+        if heal {
+            if let Some((potion, dice, bonus)) = potion_heal(&name) {
+                return Ok(SheetRoll {
+                    label: format!("лечение: {potion}"),
+                    modifier: bonus,
+                    d20: false,
+                    dice: dice.to_string(),
+                    exhausted: false,
+                });
+            }
         }
         let (meta, _, default_level, ability) = hero_spell(c, &name).ok_or_else(|| {
             format!(
@@ -1319,7 +1351,12 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
         {
             let natural = d20.and_then(|v| i32::try_from(v).ok());
             if let Some((hit, ac)) = session.attack_hits(&target_name, total, natural) {
-                line.push_str(&if hit {
+                // Натуральная 20 — крит (0.11.3: крит гидры по Гюнтеру шёл «попаданием», в
+                // рассказе — «удар в щит»).
+                let crit = hit && natural == Some(20);
+                line.push_str(&if crit {
+                    format!(" — критическое попадание (КД {ac}): кубы урона вдвое")
+                } else if hit {
                     format!(" — попадание (КД {ac})")
                 } else {
                     format!(" — промах ({total} против КД {ac})")
@@ -1338,7 +1375,11 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
                 let said = next.starts_with(['(', '—', '-', ','])
                     && (said.contains("попад") || said.contains("промах"));
                 if !hidden && !said {
-                    out.push_str(if hit { " (попадание)" } else { " (промах)" });
+                    out.push_str(match (crit, hit) {
+                        (true, _) => " (критическое попадание)",
+                        (false, true) => " (попадание)",
+                        (false, false) => " (промах)",
+                    });
                 }
                 session.note_attack_outcome(
                     actor.as_deref().unwrap_or(""),
@@ -1356,7 +1397,6 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
                             .is_ok_and(|c| c.hit_points.current == 0 && !c.is_dead())
                     });
                     if let Some(id) = downed {
-                        let crit = natural == Some(20);
                         let _ = session.change_hp(&id, dnd_engine::HpChange::Damage(1));
                         if crit {
                             let _ = session.death_failure(&id);
@@ -1793,6 +1833,27 @@ mod tests {
     }
 
     #[test]
+    fn natural_twenty_of_a_foe_is_a_critical_hit() {
+        let mut s = session();
+        s.start_combat(
+            vec![dnd_engine::NewFighter { name: "Гидра".into(), ..Default::default() }],
+            false,
+            &[],
+        )
+        .unwrap();
+        // Пул с натуральной 20 первым d20 (сид один и тот же — тест повторяем).
+        let found = (0..2000).any(|_| s.deal_dice_pool(8).remaining(20).first() == Some(&20));
+        assert!(found, "в пулах нет натуральной 20");
+        let turn = resolve_pool(&mut s, "Голова бьёт: [[1d20+8 | атака: Гидра → Никис]].", false);
+        assert!(turn.text.contains("(критическое попадание)"), "{}", turn.text);
+        assert!(
+            turn.rolls.iter().any(|r| r.line.contains("критическое попадание (КД")),
+            "{:?}",
+            turn.rolls.iter().map(|r| r.line.clone()).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
     fn pool_damage_without_target_follows_the_attack() {
         let mut s = session();
         s.start_combat(
@@ -1826,7 +1887,7 @@ mod tests {
             "[[1d20+30 | атака: Вор → Никис]]\n\nБолт попадает в плечо.",
             false,
         );
-        assert!(t2.text.contains("(попадание)"), "{}", t2.text);
+        assert!(t2.text.contains("попадание)"), "{}", t2.text);
         let after = s.character("pc.nikis").unwrap().hit_points;
         assert_eq!(
             before.current + before.temporary - (after.current + after.temporary),
@@ -2145,6 +2206,15 @@ mod tests {
         assert_eq!(damage_parts("8d6 огонь"), ("8d6".to_string(), 0));
         assert_eq!(ability_word("силуэт"), None);
         assert_eq!(ability_word("силы"), Some(dnd_engine::Ability::Strength));
+        // Зелья лечения — по таблице, в листе их нет (0.11.3, Никис поил Корвуса).
+        let potion = hero_roll(&s, "лечение: Зелье Превосходного Исцеления → Корвус").unwrap();
+        assert_eq!(
+            (potion.label.as_str(), potion.dice.as_str(), potion.modifier, potion.d20),
+            ("лечение: Зелье превосходного лечения", "8d4", 8, false)
+        );
+        assert_eq!(hero_roll(&s, "лечение: зелье лечения").unwrap().dice, "2d4");
+        assert_eq!(hero_roll(&s, "лечение: Зелье большего лечения").unwrap().modifier, 4);
+        assert!(hero_roll(&s, "урон: Зелье лечения").is_err());
     }
 
     #[test]

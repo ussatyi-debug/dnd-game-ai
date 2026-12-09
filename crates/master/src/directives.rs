@@ -205,6 +205,13 @@ fn protocol_line(line: &str) -> Option<String> {
     if ["expect_roll", "roll_total", "xp_note"].iter().any(|c| t.starts_with(c)) {
         return None;
     }
+    // Служебное слово одной строкой (0.11.3, Haiku: «ENGINE» между абзацами рассказа).
+    if matches!(
+        t.trim_matches(|c: char| !c.is_alphanumeric()),
+        "ENGINE" | "COMMANDS" | "NARRATION" | "ДВИЖОК"
+    ) {
+        return None;
+    }
     // Строки «🎲 …» под ответом пишет движок; мастер подражал им («🎲 Истощение: Брам получил
     // 1 уровень…», 0.11.2, Haiku) — из рассказа. «🎲 Бросок:» убирает интерфейс, когда ставит
     // строку движка (по ней же движок узнаёт просьбу бросить).
@@ -1787,6 +1794,11 @@ mod tests {
         assert_eq!(clean_reply("Корвус ждёт.<br>Ворота близко."), "Корвус ждёт.\nВорота близко.");
         assert_eq!(clean_reply("Он <b>молчит</b>, a < b и <3."), "Он молчит, a < b и <3.");
         assert_eq!(clean_reply("Вы выезжаете.\n\n((Вне игры: нет.))"), "Вы выезжаете.");
+        assert_eq!(
+            clean_reply("Бросьте лечение.\n\nENGINE\n\nНикис ждёт."),
+            "Бросьте лечение.\n\n\nНикис ждёт."
+        );
+        assert_eq!(clean_reply("— Движок!"), "— Движок!");
         assert_eq!(
             clean_reply("((Вне игры: у Корвуса 3 хита.))"),
             "((Вне игры: у Корвуса 3 хита.))"

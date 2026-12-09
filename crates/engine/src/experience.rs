@@ -150,6 +150,13 @@ impl Session {
         c.kind != crate::character::CharacterKind::Familiar && c.level() >= 1
     }
 
+    /// Между сколькими делится опыт за противников: члены отряда с классом, фамильяры не в счёт
+    /// (0.11.3: 7 500 за троллей и гидру разделили на шестерых вместе с квазитом Никиса).
+    pub fn xp_sharers(&self) -> u32 {
+        let n = self.party.iter().filter(|c| Self::earns_xp(c)).count();
+        u32::try_from(n).unwrap_or(1).max(1)
+    }
+
     fn level_up_block(&self, c: &Character) -> String {
         if !Self::earns_xp(c) {
             return "фамильяр не повышает уровень".into();

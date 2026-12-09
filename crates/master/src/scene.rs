@@ -614,7 +614,7 @@ pub fn attack_signs(player_text: &str) -> bool {
 /// Напоминание о пометке опыта за окончившийся бой: опыт по бестиарию — уже очками, с долей на
 /// каждого члена отряда (раньше подсказка звала очки опыта «ПО»).
 fn battle_xp_reminder(session: &Session) -> String {
-    let party = u32::try_from(session.party().len()).unwrap_or(1).max(1);
+    let party = session.xp_sharers();
     let hint = match session.combat_xp_hint() {
         0 => String::new(),
         xp => {
@@ -670,6 +670,8 @@ fn scene_now_lines(session: &Session) -> Vec<String> {
             ));
         }
     }
+    // Погибшие — сколько прошло и действует ли «Возрождение» (0.11.3).
+    out.extend(session.revival_lines());
     let tasks = session.task_lines();
     if !tasks.is_empty() {
         out.push(format!("поручения спутников: {}", tasks.join("; ")));

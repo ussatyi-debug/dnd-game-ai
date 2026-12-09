@@ -192,8 +192,7 @@ impl Session {
         if self.battle_unrewarded_turns < 3 || self.combat_xp_hint == 0 {
             return;
         }
-        let party = u32::try_from(self.party.len()).unwrap_or(1).max(1);
-        let each = self.combat_xp_hint / party;
+        let each = self.combat_xp_hint / self.xp_sharers();
         let label = match self.combat_xp_label.trim() {
             "" => "Бой".to_string(),
             l => l.to_string(),
@@ -222,6 +221,7 @@ impl Session {
         }
         // Ответ вне игры («((…))»): время, счётчики, таймеры и бой стоят.
         if self.turn_out_of_game {
+            self.turn_others_acted = false;
             self.tick_combat();
             self.initiative_noted = false;
             let after = self.checkpoint();
@@ -230,6 +230,7 @@ impl Session {
         }
         self.turns_since_time += 1;
         self.opening_turns = self.opening_turns.saturating_sub(1);
+        self.age_deaths();
         self.close_finished_combat();
         self.tick_combat();
         self.cool_down_battle();
@@ -560,19 +561,42 @@ impl Session {
         Ok(line)
     }
 
-    /// Кость хитов на коротком отдыхе по броску игрока (0.11.2: мастер лечил словами, а кости
-    /// не тратились): одна кость `die` (0 — первая с запасом) уходит, хиты растут на `total`
-    /// (куб + ТЕЛ, не меньше 0).
-    pub fn spend_hit_die(&mut self, id: &str, die: u32, total: i64) -> Result<String, EngineError> {
+    /// Кости хитов на коротком отдыхе по броску игрока (0.11.2: мастер лечил словами, а кости
+    /// не тратились): `count` костей `die` (0 — с любым запасом) уходят, хиты растут на `total`
+    /// (кубы + ТЕЛ к каждой, не меньше 0). Костей меньше, чем брошено, — отказ (0.11.3: «2d8» на
+    /// коротком отдыхе списали одну кость).
+    pub fn spend_hit_die(
+        &mut self,
+        id: &str,
+        die: u32,
+        count: u32,
+        total: i64,
+    ) -> Result<String, EngineError> {
         let c = self.character_mut(id)?;
         let name = c.name.clone();
-        let Some(dice) =
-            c.profile.hit_dice.iter_mut().find(|d| d.current > 0 && (die == 0 || d.die == die))
-        else {
-            return Err(EngineError::Combat(format!("у {name} не осталось костей хитов")));
-        };
-        dice.current -= 1;
-        let left = format!("{}/{} d{}", dice.current, dice.total, dice.die);
+        let count = count.max(1);
+        let fits = |d: &crate::profile::HitDice| die == 0 || d.die == die;
+        let have: u32 = c.profile.hit_dice.iter().filter(|d| fits(d)).map(|d| d.current).sum();
+        if have < count {
+            return Err(EngineError::Combat(if have == 0 {
+                format!("у {name} не осталось костей хитов")
+            } else {
+                format!("у {name} осталось костей хитов: {have}, а брошено {count}")
+            }));
+        }
+        let mut left = count;
+        for d in c.profile.hit_dice.iter_mut().filter(|d| fits(d)) {
+            let take = d.current.min(left);
+            d.current -= take;
+            left -= take;
+        }
+        let rest = c
+            .profile
+            .hit_dice
+            .iter()
+            .map(|d| format!("{}/{} d{}", d.current, d.total, d.die))
+            .collect::<Vec<_>>()
+            .join(", ");
         let heal = u32::try_from(total.max(0)).unwrap_or(0);
         let hp = &mut c.hit_points;
         let was_down = hp.current == 0;
@@ -581,8 +605,13 @@ impl Session {
             c.profile.death_successes = 0;
             c.profile.death_failures = 0;
         }
+        let spent = if count > 1 {
+            format!("кости хитов ({count})")
+        } else {
+            "кость хитов".into()
+        };
         let line = format!(
-            "{name}: кость хитов — лечение {heal} → хиты {}, костей хитов {left}",
+            "{name}: {spent} — лечение {heal} → хиты {}, костей хитов {rest}",
             hp_line(c.hit_points)
         );
         self.log(line.clone());
@@ -1353,6 +1382,68 @@ fn price_text(mut cost: Copper) -> String {
 
 /// «успехи 2, провалы 1».
 /// Смерть по трём провалам (0.11.3): «Мёртв» вместо «Без сознания» и «Стабилен».
+impl Session {
+    /// Срок гибели членов отряда (0.11.3: Гюнтер отказал в «Возрождении» — «бой шёл дольше
+    /// минуты», хотя Валерия пала за 4–5 раундов до конца). Только что погибший — 0 раундов и
+    /// время гибели; дальше раунд — ход мастера в бою, где действовал кто-то кроме героя, вне боя
+    /// — каждый ход. Ожил — отметка снимается.
+    fn age_deaths(&mut self) {
+        let round = self.combat.is_none() || self.turn_others_acted;
+        self.turn_others_acted = false;
+        let now = (self.scene.day, self.scene.time.as_deref().and_then(crate::clock::minutes));
+        let now = (now.0, now.1.and_then(|m| u32::try_from(m).ok()));
+        for c in &mut self.party {
+            let dead = c.is_dead();
+            let p = &mut c.profile;
+            if !dead {
+                p.dead_rounds = None;
+                p.dead_at = None;
+                continue;
+            }
+            match p.dead_rounds {
+                None => {
+                    p.dead_rounds = Some(0);
+                    p.dead_at = Some(now);
+                }
+                Some(n) if round => p.dead_rounds = Some(n.saturating_add(1)),
+                Some(_) => {}
+            }
+        }
+    }
+
+    /// Строки мастеру о погибших членах отряда: сколько прошло и действует ли ещё
+    /// «Возрождение» (10 раундов — минута; сменился день или часы ушли дальше минуты — нет).
+    pub fn revival_lines(&self) -> Vec<String> {
+        let now_min = self.scene.time.as_deref().and_then(crate::clock::minutes);
+        self.party
+            .iter()
+            .filter(|c| c.is_dead())
+            .map(|c| {
+                let p = &c.profile;
+                let word = if p.gender == "f" { "мертва" } else { "мёртв" };
+                let rounds = p.dead_rounds.unwrap_or(0);
+                let clock_gone = p.dead_at.is_some_and(|(day, at)| {
+                    day != self.scene.day
+                        || matches!((at, now_min), (Some(a), Some(n)) if n - i64::from(a) >= 1)
+                });
+                if rounds <= 10 && !clock_gone {
+                    format!(
+                        "{} {word} около {rounds} раунд(ов), меньше минуты: «Возрождение» (3 круг, \
+алмаз 300 зм) ещё вернёт — срок 10 раундов",
+                        c.name
+                    )
+                } else {
+                    format!(
+                        "{} {word} дольше минуты: «Возрождение» уже не поможет — «Оживление мёртвых» \
+(5 круг, до 10 дней) или сильнее",
+                        c.name
+                    )
+                }
+            })
+            .collect()
+    }
+}
+
 pub(crate) fn mark_dead(p: &mut crate::profile::Profile) {
     p.conditions.retain(|x| {
         let x = x.to_lowercase();
