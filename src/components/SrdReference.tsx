@@ -1,4 +1,5 @@
-// Справочник SRD 5.2.1 и Книги игрока 2024: бестиарий, магические предметы, таланты, подклассы.
+// Справочник SRD 5.2.1 и Книги игрока 2024: бестиарий, магические предметы, снаряжение, таланты,
+// подклассы.
 // Данные — data/rules/*.json (перевод), грузятся при первом открытии вкладки: файлы большие.
 
 import { useEffect, useMemo, useState } from "react";
@@ -7,12 +8,17 @@ import itemsUrl from "../../data/rules/magic_items.json?url";
 import featsUrl from "../../data/rules/feats.json?url";
 import phbFeatsUrl from "../../data/rules/phb_feats.json?url";
 import subclassesUrl from "../../data/rules/subclasses.json?url";
+import equipmentUrl from "../../data/rules/equipment.json?url";
 import { CLASS_LABELS } from "../data/spells/index.ts";
 import { CLASSES } from "../data/rules/classes/index.ts";
 import { SpellText } from "./SpellCard";
 import { useKeepListScroll } from "../lib/listScroll";
+import { loadOrigins, OriginView, originSource, type OriginEntry, type OriginKind } from "./OriginViews";
 
-export type SrdKind = "monsters" | "items" | "feats" | "subclasses";
+export type SrdKind = "monsters" | "items" | "equipment" | "feats" | "subclasses" | OriginKind;
+
+const ORIGIN_KINDS: SrdKind[] = ["species", "backgrounds", "classes"];
+const isOrigin = (kind: SrdKind): kind is OriginKind => ORIGIN_KINDS.includes(kind);
 
 interface Block {
   name: string;
@@ -45,6 +51,16 @@ interface Item {
   kind: string;
   rarity: string;
   attunement: boolean;
+  desc: string[];
+}
+/** Снаряжение, яд, свойство или мастерство оружия (tools/build_equipment.py). */
+interface Equip {
+  id: string;
+  name: string;
+  name_en: string;
+  group: string;
+  /** Строки «Метка: значение» (или просто метка — вид оружия, доспеха). */
+  stats: string[];
   desc: string[];
 }
 interface Feat {
@@ -90,7 +106,13 @@ function srdSubclasses(): Subclass[] {
   );
 }
 
-type Entry = { id: string; name: string; sub: string; data: Monster | Item | Feat | Subclass };
+type Entry = {
+  id: string;
+  name: string;
+  sub: string;
+  data: Monster | Item | Equip | Feat | Subclass | OriginEntry["data"];
+  order?: number;
+};
 
 const SRD_NOTE =
   "Содержит материалы System Reference Document 5.2.1 © Wizards of the Coast LLC, лицензия CC-BY-4.0 " +
@@ -164,6 +186,7 @@ async function records<T>(url: string): Promise<T[]> {
 }
 
 async function loadEntries(kind: SrdKind): Promise<Entry[]> {
+  if (isOrigin(kind)) return loadOrigins(kind);
   if (kind === "monsters") {
     return (await records<Monster>(monstersUrl)).map((m) => ({
       id: m.id,
@@ -178,6 +201,16 @@ async function loadEntries(kind: SrdKind): Promise<Entry[]> {
       name: i.name,
       sub: `${i.kind.split(/[.,(]/)[0]} · ${rarity(i.rarity)}`,
       data: i,
+    }));
+  }
+  if (kind === "equipment") {
+    const doc = (await (await fetch(equipmentUrl)).json()) as { groups: string[]; records: Record<string, Equip> };
+    return Object.values(doc.records).map((e) => ({
+      id: e.id,
+      name: e.name,
+      sub: e.group,
+      data: e,
+      order: doc.groups.indexOf(e.group),
     }));
   }
   if (kind === "feats") {
@@ -261,10 +294,38 @@ function MonsterView({ m }: { m: Monster }) {
   );
 }
 
+function EquipView({ e }: { e: Equip }) {
+  const lines = e.stats.map((s) => {
+    const at = s.indexOf(": ");
+    return at < 0 ? { label: "", value: s } : { label: s.slice(0, at), value: s.slice(at + 2) };
+  });
+  return (
+    <>
+      <p className="text-xs text-muted">
+        {e.name_en} · {e.group}
+      </p>
+      {lines.length > 0 && (
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+          {lines.map((l) => (
+            <div key={l.label + l.value} className="contents">
+              <dt className="text-muted">{l.label}</dt>
+              <dd>{l.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      <SpellText paragraphs={e.desc} />
+    </>
+  );
+}
+
 function Detail({ kind, entry, onBack }: { kind: SrdKind; entry: Entry; onBack: () => void }) {
   const d = entry.data;
   const book = kind === "subclasses" ? (d as Subclass).book : undefined;
-  const phb = (kind === "subclasses" && book !== "srd") || (kind === "feats" && (d as Feat).source === "phb");
+  const phb =
+    (kind === "subclasses" && book !== "srd") ||
+    (kind === "feats" && (d as Feat).source === "phb") ||
+    (isOrigin(kind) && originSource(entry as OriginEntry) === "phb");
   return (
     <article className="space-y-3 p-4">
       <button type="button" onClick={onBack} className="text-sm text-muted hover:text-parchment">
@@ -281,6 +342,8 @@ function Detail({ kind, entry, onBack }: { kind: SrdKind; entry: Entry; onBack: 
           <SpellText paragraphs={(d as Item).desc} />
         </>
       )}
+      {kind === "equipment" && <EquipView e={d as Equip} />}
+      {isOrigin(kind) && <OriginView kind={kind} entry={entry as OriginEntry} />}
       {kind === "feats" && (
         <>
           <p className="text-xs text-muted">
@@ -309,6 +372,7 @@ export default function SrdTab({ kind }: { kind: SrdKind }) {
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
+  const [group, setGroup] = useState("");
   const [open, setOpen] = useState<Entry | null>(null);
   const remember = useKeepListScroll(open);
 
@@ -316,8 +380,12 @@ export default function SrdTab({ kind }: { kind: SrdKind }) {
     let alive = true;
     setEntries(null);
     setOpen(null);
+    setGroup("");
     loadEntries(kind)
-      .then((list) => alive && setEntries(list.sort((a, b) => a.name.localeCompare(b.name, "ru"))))
+      .then(
+        (list) =>
+          alive && setEntries(list.sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.name.localeCompare(b.name, "ru"))),
+      )
       .catch((e) => alive && setError(String(e)));
     return () => {
       alive = false;
@@ -327,14 +395,20 @@ export default function SrdTab({ kind }: { kind: SrdKind }) {
   // Поиск по названию; от трёх букв — и по тексту (умения, действия, описание). Совпавшие по
   // названию — выше.
   const texts = useMemo(() => new Map((entries ?? []).map((e) => [e.id, JSON.stringify(e.data).toLowerCase()])), [entries]);
+  // Группы — у снаряжения (оружие, доспехи, инструменты…): фильтр списка.
+  const groups = useMemo(
+    () => (kind === "equipment" ? [...new Set((entries ?? []).map((e) => e.sub))] : []),
+    [entries, kind],
+  );
   const list = useMemo(() => {
+    const all = (entries ?? []).filter((e) => !group || e.sub === group);
     const q = query.trim().toLowerCase();
-    if (!q) return entries ?? [];
+    if (!q) return all;
     const byName = (e: Entry) => e.name.toLowerCase().includes(q) || e.sub.toLowerCase().includes(q);
-    const named = (entries ?? []).filter(byName);
-    const inText = q.length >= 3 ? (entries ?? []).filter((e) => !byName(e) && texts.get(e.id)?.includes(q)) : [];
+    const named = all.filter(byName);
+    const inText = q.length >= 3 ? all.filter((e) => !byName(e) && texts.get(e.id)?.includes(q)) : [];
     return [...named, ...inText];
-  }, [entries, query, texts]);
+  }, [entries, query, texts, group]);
 
   if (open) return <Detail kind={kind} entry={open} onBack={() => setOpen(null)} />;
   if (error) return <p className="p-4 text-sm text-red-300">Не удалось загрузить справочник: {error}</p>;
@@ -348,6 +422,16 @@ export default function SrdTab({ kind }: { kind: SrdKind }) {
         aria-label="Поиск"
         className={`${input} w-full`}
       />
+      {groups.length > 0 && (
+        <select value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Раздел" className={`${input} w-full`}>
+          <option value="">Все разделы</option>
+          {groups.map((g) => (
+            <option key={g} value={g}>
+              {g}
+            </option>
+          ))}
+        </select>
+      )}
       <p className="text-xs text-muted">Найдено: {list.length}</p>
       <ul className="divide-y divide-edge">
         {list.map((e) => (

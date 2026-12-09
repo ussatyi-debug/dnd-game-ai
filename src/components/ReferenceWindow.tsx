@@ -2,21 +2,38 @@
 // только открытые правила и раздел «Правила» базы знаний.
 
 import { useMemo, useState } from "react";
-import { BASICS, CONDITIONS, EXHAUSTION } from "../data/reference";
+import { BASICS, CONDITIONS, EXHAUSTION, EXHAUSTION_NOTE } from "../data/reference";
 import { WORLD_ENTRIES } from "../data/kb/world";
 import { CLASS_LABELS, levelLabel, SPELLS, SRD_ATTRIBUTION, type SpellData } from "../data/spells/index.ts";
 import { useKeepListScroll } from "../lib/listScroll";
 import Modal from "./Modal";
 import FeaturesTab from "./FeaturesReference";
-import SrdTab from "./SrdReference";
+import SrdTab, { type SrdKind } from "./SrdReference";
 import { SpellText } from "./SpellCard";
 
-type RefTab = "spells" | "monsters" | "items" | "feats" | "subclasses" | "features" | "conditions" | "basics" | "rules";
+type RefTab =
+  | "spells"
+  | "monsters"
+  | "items"
+  | "equipment"
+  | "species"
+  | "backgrounds"
+  | "classes"
+  | "feats"
+  | "subclasses"
+  | "features"
+  | "conditions"
+  | "basics"
+  | "rules";
 
 const TABS: { id: RefTab; label: string }[] = [
   { id: "spells", label: "Заклинания" },
   { id: "monsters", label: "Бестиарий" },
   { id: "items", label: "Предметы" },
+  { id: "equipment", label: "Снаряжение" },
+  { id: "species", label: "Виды" },
+  { id: "backgrounds", label: "Предыстории" },
+  { id: "classes", label: "Классы" },
   { id: "feats", label: "Таланты" },
   { id: "subclasses", label: "Подклассы" },
   { id: "features", label: "Умения классов" },
@@ -24,6 +41,8 @@ const TABS: { id: RefTab; label: string }[] = [
   { id: "basics", label: "Основы" },
   { id: "rules", label: "Правила кампании" },
 ];
+
+const SRD_TABS: RefTab[] = ["monsters", "items", "equipment", "species", "backgrounds", "classes", "feats", "subclasses"];
 
 const input =
   "rounded-md border border-edge bg-ink px-2 py-1.5 text-sm text-parchment placeholder:text-muted/70 focus:border-gold focus:outline-none";
@@ -174,7 +193,7 @@ function ConditionsTab() {
       ))}
       <section className="rounded-lg border border-edge p-3">
         <h3 className="font-serif text-gold">Истощение</h3>
-        <p className="text-xs text-muted">Эффекты складываются: на 3 уровне действуют и эффекты 1–2.</p>
+        <p className="text-xs text-muted">{EXHAUSTION_NOTE}</p>
         <table className="mt-1 w-full text-left">
           <tbody>
             {EXHAUSTION.map((e) => (
@@ -203,7 +222,7 @@ function BasicsTab() {
           </ul>
         </section>
       ))}
-      <p className="text-[11px] text-muted">Правила D&D 5e (2014) по System Reference Document 5.1, CC-BY-4.0, пересказ.</p>
+      <p className="text-[11px] text-muted">Правила D&D 2024 года по System Reference Document 5.2.1, CC-BY-4.0, пересказ.</p>
     </div>
   );
 }
@@ -261,7 +280,7 @@ export default function ReferenceWindow({ onClose }: { onClose: () => void }) {
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {tab === "spells" && <SpellsTab />}
-        {(tab === "monsters" || tab === "items" || tab === "feats" || tab === "subclasses") && <SrdTab kind={tab} />}
+        {SRD_TABS.includes(tab) && <SrdTab kind={tab as SrdKind} />}
         {tab === "features" && <FeaturesTab />}
         {tab === "conditions" && <ConditionsTab />}
         {tab === "basics" && <BasicsTab />}
