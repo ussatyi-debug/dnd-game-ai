@@ -11,7 +11,7 @@
 //! Числа участника: свои `ac`/`hp` из команды, иначе лист отряда Стрэнджей (в своей кампании
 //! они NPC мира), иначе статблок бестиария по роли или имени (`data/rules/monsters.json`).
 
-use dnd_engine::{FighterStatus, NewFighter, Session, Side};
+use dnd_engine::{AttackPlan, FighterAttack, FighterStatus, NewFighter, Session, Side};
 use serde_json::Value;
 
 use crate::bestiary as generated;
@@ -177,6 +177,10 @@ fn fighters(session: &Session, list: &Value) -> Result<Vec<NewFighter>, String> 
             hidden: flag(item, "hidden") || flag(item, "ambush"),
             ..NewFighter::default()
         };
+        // Свои атаки мастера: "attacks":"2 × Удар +5 (1d8+3); Лук +4 (1d6+2)" (пак 0.12.0).
+        if let Some(a) = text(item, "attacks") {
+            f.plan = parse_attacks(a);
+        }
         let ac = item.get("ac").and_then(Value::as_i64).and_then(|v| i32::try_from(v).ok());
         let hp = item.get("hp").and_then(Value::as_u64).and_then(|v| u32::try_from(v).ok());
         if let Some(c) = world_sheet(session, name) {
@@ -194,6 +198,9 @@ fn fighters(session: &Session, list: &Value) -> Result<Vec<NewFighter>, String> 
             f.xp = s.xp;
             f.source = format!("бестиарий: {}", s.name);
             f.initiative_bonus = s.dex;
+            if f.plan.attacks.is_empty() {
+                f.plan = beast_plan(s.id);
+            }
             f.notes = format!(
                 "{} Инициатива {:+}; спасброски: {} (ПО {}, опыт {})",
                 s.attacks, s.dex, s.saves, s.cr, s.xp
@@ -221,6 +228,83 @@ fn fighters(session: &Session, list: &Value) -> Result<Vec<NewFighter>, String> 
         }
     }
     Ok(out)
+}
+
+/// Атаки за ход из бестиария полями (пак 0.12.0, H3).
+pub(crate) fn beast_plan(id: &str) -> AttackPlan {
+    let Some(&(_, per_turn, heads, multi, attacks, slots)) =
+        generated::BEAST_ATTACKS.iter().find(|p| p.0 == id)
+    else {
+        return AttackPlan::default();
+    };
+    AttackPlan {
+        attacks: attacks
+            .iter()
+            .map(|&(name, kind, bonus, dice, flat, damage, reach, effect)| FighterAttack {
+                name: name.into(),
+                kind: kind.into(),
+                bonus,
+                dice: dice.into(),
+                flat,
+                damage: damage.into(),
+                reach: reach.into(),
+                effect: effect.into(),
+            })
+            .collect(),
+        slots: slots.iter().map(|s| s.to_vec()).collect(),
+        heads: if per_turn == 0 { heads.max(1) } else { 0 },
+        multi: multi.into(),
+    }
+}
+
+/// Атаки мастера строкой: «2 × Удар +5 (1d8+3); Лук +4 (1d6+2)». Не разобранное — пропускается.
+pub(crate) fn parse_attacks(text: &str) -> AttackPlan {
+    let mut plan = AttackPlan::default();
+    for part in text.split(';').map(str::trim).filter(|p| !p.is_empty()) {
+        let (count, rest) = match part.split_once(['×', 'x', 'х']) {
+            Some((n, r)) if n.trim().parse::<u8>().is_ok() => {
+                (n.trim().parse::<u8>().unwrap_or(1), r.trim())
+            }
+            _ => (1, part),
+        };
+        let Some(sign) = rest.find(['+', '-', '−']) else { continue };
+        let name = rest[..sign].trim();
+        let after = &rest[sign..];
+        let digits: String = after.chars().skip(1).take_while(char::is_ascii_digit).collect();
+        let Ok(value) = digits.parse::<i32>() else { continue };
+        let bonus = if after.starts_with('+') { value } else { -value };
+        let inner =
+            after.split_once('(').and_then(|(_, r)| r.split_once(')')).map_or("", |(d, _)| d);
+        let dice: Vec<&str> = inner
+            .split(['+', '-', '−'])
+            .map(str::trim)
+            .filter(|t| t.contains(['d', 'к']))
+            .collect();
+        let mut flat = 0;
+        let mut sign_plus = true;
+        for token in inner.split_inclusive(['+', '-', '−']) {
+            let t = token.trim_end_matches(['+', '-', '−']).trim();
+            if !t.contains(['d', 'к']) {
+                if let Ok(n) = t.parse::<i32>() {
+                    flat += if sign_plus { n } else { -n };
+                }
+            }
+            sign_plus = !token.ends_with(['-', '−']);
+        }
+        if name.is_empty() {
+            continue;
+        }
+        let index = u8::try_from(plan.attacks.len()).unwrap_or(0);
+        plan.attacks.push(FighterAttack {
+            name: name.into(),
+            bonus,
+            dice: dice.join("+").replace('к', "d"),
+            flat,
+            ..FighterAttack::default()
+        });
+        plan.slots.extend(std::iter::repeat_n(vec![index], usize::from(count.max(1))));
+    }
+    plan
 }
 
 /// КД и хиты члена отряда Стрэнджей по имени (только в своей кампании).
@@ -253,6 +337,14 @@ pub(crate) fn run_combat(session: &mut Session, cmd: &Value) -> Result<String, S
             let name = text(s, "name").ok_or(
                 "у set нет имени «name»: {\"cmd\":\"combat\",\"set\":{\"name\":\"Бандит 1\",\"status\":\"down\"}}",
             )?;
+            // Гидра: голов стало больше или меньше — столько атак за ход (пак 0.12.0).
+            if let Some(h) = s.get("heads").and_then(Value::as_u64) {
+                let heads = u8::try_from(h.min(20)).unwrap_or(1);
+                lines.push(session.set_heads(name, heads).map_err(|e| e.to_string())?);
+                if text(s, "status").is_none() {
+                    continue;
+                }
+            }
             let status = text(s, "status").ok_or("у set нет состояния «status»")?;
             let status = FighterStatus::parse(status).ok_or_else(|| {
                 format!("неизвестное состояние «{status}»: active, down, dead, fled, surrendered")
@@ -294,6 +386,41 @@ mod tests {
         assert_eq!(statblock("капитан стражи").unwrap().id, "guard-captain");
         assert_eq!(statblock("Бандит").unwrap().id, "bandit");
         assert!(statblock("кто-то").is_none());
+    }
+
+    #[test]
+    fn attack_plans_from_bestiary_and_master() {
+        let troll = beast_plan("troll");
+        assert_eq!(troll.per_turn(), 3);
+        assert_eq!(troll.options(2)[0].short(), "Рывок +7 (2d6+4), досягаемость 10 фт");
+        assert_eq!(troll.line().unwrap(), "за ход: 3 × Рывок +7 (2d6+4), досягаемость 10 фт");
+        let hydra = beast_plan("hydra");
+        assert_eq!((hydra.heads, hydra.per_turn()), (5, 5));
+        let devil = beast_plan("bearded-devil");
+        assert_eq!(devil.per_turn(), 2);
+        assert_ne!(devil.options(0)[0].name, devil.options(1)[0].name);
+        let bandit = beast_plan("bandit");
+        assert_eq!((bandit.per_turn(), bandit.options(0).len()), (1, 2));
+        let own = parse_attacks("2 × Удар +5 (1d8+3); Лук +4 (1d6 + 2)");
+        assert_eq!(own.per_turn(), 3);
+        assert_eq!(
+            (own.attacks[0].bonus, own.attacks[0].dice.as_str(), own.attacks[0].flat),
+            (5, "1d8", 3)
+        );
+        assert_eq!((own.attacks[1].bonus, own.attacks[1].flat), (4, 2));
+        // В бою — строка «за ход» и головы гидры командой.
+        let mut s = Session::demo(Xoshiro256::from_seed(3));
+        run_combat(
+            &mut s,
+            &json!({"cmd":"combat","start":true,"foes":[{"name":"Тролль","role":"troll"},{"name":"Гидра","role":"hydra"},{"name":"Голем","ac":12,"hp":30,"attacks":"2 × Удар +5 (1d8+3)"}]}),
+        )
+        .unwrap();
+        let lines = s.combat_lines().join("\n");
+        assert!(lines.contains("за ход: 3 × Рывок +7 (2d6+4)"), "{lines}");
+        assert!(lines.contains("за ход (голов 5): 5 × Укус +8"), "{lines}");
+        assert!(lines.contains("за ход: 2 × Удар +5 (1d8+3)"), "{lines}");
+        run_combat(&mut s, &json!({"cmd":"combat","set":{"name":"Гидра","heads":3}})).unwrap();
+        assert!(s.combat_lines().join("\n").contains("за ход (голов 3): 3 × Укус"));
     }
 
     #[test]

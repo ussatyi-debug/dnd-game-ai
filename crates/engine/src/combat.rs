@@ -74,6 +74,112 @@ impl FighterStatus {
     }
 }
 
+/// Атака бойца полями (пак 0.12.0, H3): из бестиария, листа спутника или команды мастера.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FighterAttack {
+    pub name: String,
+    /// «ближняя», «дальняя», «ближняя или дальняя».
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub kind: String,
+    pub bonus: i32,
+    /// Кубы урона: «2d6», «1d6+2d4»; пусто — урон без кубов.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub dice: String,
+    /// Прибавка к урону.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub flat: i32,
+    /// Урон словами: «рубящего урона».
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub damage: String,
+    /// «досягаемость 10 фт», «дистанция 80/320 фт».
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub reach: String,
+    /// Эффект попадания сверх урона.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub effect: String,
+}
+
+impl FighterAttack {
+    /// «Рывок +7 (2d6+4), досягаемость 10 фт».
+    pub fn short(&self) -> String {
+        let dmg = match (self.dice.is_empty(), self.flat) {
+            (true, f) => f.to_string(),
+            (false, 0) => self.dice.clone(),
+            (false, f) => format!("{}{f:+}", self.dice),
+        };
+        let mut line = format!("{} {:+} ({dmg})", self.name, self.bonus);
+        if !self.reach.is_empty() {
+            line.push_str(&format!(", {}", self.reach));
+        }
+        line
+    }
+}
+
+/// Атаки бойца за ход (пак 0.12.0, H3): места атак и варианты на каждое место.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AttackPlan {
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub attacks: Vec<FighterAttack>,
+    /// Варианты атаки на каждое место (номера в `attacks`). Пусто — по одной любой атаке.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub slots: Vec<Vec<u8>>,
+    /// Атак за ход по числу голов (гидра): число голов; 0 — места из `slots`.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub heads: u8,
+    /// Мультиатака текстом (замены атак — словами мастеру).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub multi: String,
+}
+
+impl AttackPlan {
+    /// Атак за ход.
+    pub fn per_turn(&self) -> usize {
+        if self.heads > 0 {
+            usize::from(self.heads)
+        } else if self.slots.is_empty() {
+            usize::from(!self.attacks.is_empty())
+        } else {
+            self.slots.len()
+        }
+    }
+
+    /// Варианты атаки на место `i` (по головам — те же, что у первого места).
+    pub fn options(&self, i: usize) -> Vec<&FighterAttack> {
+        let slot = self.slots.get(i).or_else(|| self.slots.first());
+        match slot {
+            Some(idx) => idx.iter().filter_map(|&n| self.attacks.get(usize::from(n))).collect(),
+            None => self.attacks.iter().collect(),
+        }
+    }
+
+    /// «за ход: 3 × Рывок +7 (2d6+4), досягаемость 10 фт» — строка для «[БОЙ]».
+    pub fn line(&self) -> Option<String> {
+        let n = self.per_turn();
+        if n == 0 {
+            return None;
+        }
+        // Места по порядку, одинаковые подряд — одной группой.
+        let mut groups: Vec<(usize, String)> = Vec::new();
+        for i in 0..n {
+            let text = self.options(i).iter().map(|a| a.short()).collect::<Vec<_>>().join(" или ");
+            match groups.last_mut() {
+                Some((count, t)) if *t == text => *count += 1,
+                _ => groups.push((1, text)),
+            }
+        }
+        let body = groups
+            .iter()
+            .map(|(c, t)| if *c > 1 { format!("{c} × {t}") } else { t.clone() })
+            .collect::<Vec<_>>()
+            .join("; ");
+        let heads =
+            if self.heads > 0 { format!(" (голов {})", self.heads) } else { String::new() };
+        Some(format!("за ход{heads}: {body}"))
+    }
+}
+
 /// Участник боя.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -114,6 +220,9 @@ pub struct Fighter {
     /// прибавляет (0.11.2: бросалась голая d20).
     #[cfg_attr(feature = "serde", serde(default))]
     pub initiative_bonus: i32,
+    /// Атаки за ход полями (пак 0.12.0, H3).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub plan: AttackPlan,
 }
 
 impl Fighter {
@@ -160,6 +269,8 @@ pub struct NewFighter {
     pub xp: u32,
     /// Модификатор инициативы (ЛОВ из бестиария).
     pub initiative_bonus: i32,
+    /// Атаки за ход полями (пак 0.12.0, H3).
+    pub plan: AttackPlan,
 }
 
 /// Кого участник атаковал последним (урон без цели привязывается к ней).
@@ -1012,6 +1123,7 @@ impl Session {
             notes: f.notes,
             xp: f.xp,
             initiative_bonus: f.initiative_bonus,
+            plan: f.plan,
             ..Fighter::default()
         };
         // Участник уже есть (открыт броском инициативы) — дополняется числами.
@@ -1158,6 +1270,26 @@ impl Session {
     }
 
     /// Состояние участника: «без сознания», «мёртв», «сбежал», «сдался», «в бою».
+    /// Число голов бойца, бьющего по головам (гидра, пак 0.12.0): столько атак за ход.
+    pub fn set_heads(&mut self, name: &str, heads: u8) -> Result<String, EngineError> {
+        let result = (|| {
+            let combat = self.combat.as_mut().ok_or_else(no_combat)?;
+            let i = combat.find(name).ok_or_else(|| {
+                EngineError::Combat(format!("в бою нет участника «{}»", name.trim()))
+            })?;
+            let f = &mut combat.fighters[i];
+            if f.plan.heads == 0 {
+                return Err(EngineError::Combat(format!(
+                    "у «{}» атаки не по головам — heads не нужен",
+                    f.name
+                )));
+            }
+            f.plan.heads = heads.max(1);
+            Ok(format!("{}: голов {}", f.name, f.plan.heads))
+        })();
+        self.logged(result, |line| line.clone(), || "головы бойца".into())
+    }
+
     pub fn set_fighter(
         &mut self,
         name: &str,
@@ -1620,6 +1752,10 @@ impl Session {
                     _ => line.push_str(", хиты неизвестны"),
                 }
                 line.push_str(&format!(" — игроку: «{}»", f.health_word()));
+                // Атаки за ход полями (пак 0.12.0, H3: тролль бил раз вместо трёх).
+                if let Some(plan) = f.plan.line() {
+                    line.push_str(&format!("; {plan}"));
+                }
             } else if let Some(p) = self.party.iter().find(|p| p.id == f.party_id) {
                 line.push_str(&format!(", хиты {}/{}", p.hit_points.current, p.hit_points.max));
                 if p.is_dead() {

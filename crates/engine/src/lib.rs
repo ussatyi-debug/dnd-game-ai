@@ -57,8 +57,8 @@ pub use character::{
 };
 pub use check::{player_d20, roll_d20, AttackResult, D20Roll, Modifier, RollMode, RollSource};
 pub use combat::{
-    Combat, CombatRollKind, EncounterBudget, Fighter, FighterStatus, InitiativeEntry, NewFighter,
-    Side, TargetLink, COMBAT_QUIET_TURNS,
+    AttackPlan, Combat, CombatRollKind, EncounterBudget, Fighter, FighterAttack, FighterStatus,
+    InitiativeEntry, NewFighter, Side, TargetLink, COMBAT_QUIET_TURNS,
 };
 pub use creation::{
     build_hero, build_party, level_for_xp, starting_treasury, validate_hero, Campaign, HeroSpec,
