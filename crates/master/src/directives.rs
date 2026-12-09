@@ -489,8 +489,10 @@ fn missing_written(session: &Session, written: &str, blocks: &[String]) -> Vec<S
             "combat" if v.get("end").and_then(Value::as_bool) == Some(true) => {
                 Some("combat-end".into())
             }
-            "combat" => v.get("set").map(|set| format!("combat-set|{}", fold(&text(set, "name")))),
-            "cast" => Some(format!("cast|{}|{}", text(v, "character"), fold(&text(v, "spell")))),
+            "combat" => v.get("set").map(|set| format!("combat-set|{}", fold(text(set, "name")))),
+            // Заклинание — по персонажу: другое написание того же заклинания во втором шаге не
+            // должно потратить ячейку дважды.
+            "cast" => Some(format!("cast|{}", text(v, "character"))),
             _ => None,
         }
     };
