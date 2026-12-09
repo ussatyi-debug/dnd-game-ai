@@ -38,3 +38,4 @@ src-tauri/libtorch/*.dll
 src-tauri/silero/
 scripts/silero/out/
 scripts/silero/tchprobe/target/
+__pycache__/
