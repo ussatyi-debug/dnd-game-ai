@@ -1036,8 +1036,9 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
     let mut rolls = Vec::new();
     let mut commands = Vec::new();
     let mut refused = Vec::new();
-    // Цели, по которым в этом ответе был крит (натуральная 20) — для второго провала лежащего.
-    let mut crits_on: Vec<String> = Vec::new();
+    // Лежащие на 0 хитов члены отряда, по которым в этом ответе уже было попадание: провал
+    // записан при попадании, урон за ним хиты не трогает.
+    let mut downed_hits: Vec<String> = Vec::new();
     let asks_player = asks_player_roll(text);
     let mut rest = text;
     while let Some(start) = rest.find("[[") {
@@ -1345,9 +1346,37 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
                     hit,
                     &line,
                 );
-                // Крит по члену отряда на 0 хитов — урон за ним даст второй провал (0.11.3).
-                if hit && natural == Some(20) {
-                    crits_on.push(fold(&target_name));
+                // Попадание по члену отряда на 0 хитов — провал спасброска от смерти сразу, крит
+                // (натуральная 20) — два; урон за этим попаданием хиты уже не трогает (0.11.3:
+                // тролли «добивали» лежащих Корвуса и Валерию без тега урона — провалов не было).
+                if hit {
+                    let downed = find_character(session, &target_name).ok().filter(|id| {
+                        session
+                            .character(id)
+                            .is_ok_and(|c| c.hit_points.current == 0 && !c.is_dead())
+                    });
+                    if let Some(id) = downed {
+                        let crit = natural == Some(20);
+                        let _ = session.change_hp(&id, dnd_engine::HpChange::Damage(1));
+                        if crit {
+                            let _ = session.death_failure(&id);
+                        }
+                        if let Ok(c) = session.character(&id) {
+                            let fails = if crit {
+                                "два провала спасброска (крит)"
+                            } else {
+                                "провал спасброска от смерти"
+                            };
+                            let dead = if c.is_dead() { ", мёртв" } else { "" };
+                            if !hidden {
+                                out.push_str(&format!(
+                                    " — {} лежит на 0 хитов: {fails}{dead}",
+                                    c.name
+                                ));
+                            }
+                        }
+                        downed_hits.push(id);
+                    }
                 }
             }
         }
@@ -1371,6 +1400,8 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
         }
         // Член отряда падает на 0 или, уже лёжа, получает провал — строкой в рассказ сразу;
         // герою — объявление спасброска от смерти (0.11.3: «Брам качнулся… ваш ход», а он на 0).
+        // Урон за попаданием по лежащему — провал уже записан при попадании.
+        let member = member.filter(|id| !(damage && downed_hits.contains(id)));
         let lands = match &member {
             Some(_) if hidden || missed.is_some() || (!damage && !apply_damage) => false,
             Some(_) if apply_damage => true,
@@ -1382,7 +1413,6 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
                 let hp = c.hit_points;
                 let amount = u32::try_from(total.max(0)).unwrap_or(0);
                 let (name, kind, dead) = (c.name.clone(), c.kind, c.is_dead());
-                let crit = crits_on.contains(&fold(&name));
                 if !dead && amount > 0 && hp.current > 0 && amount >= hp.current + hp.temporary {
                     out.push_str(&format!(" — {name} падает без сознания (0 хитов)"));
                     if kind == dnd_engine::CharacterKind::Player {
@@ -1392,15 +1422,9 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
                         }));
                     }
                 } else if !dead && amount > 0 && hp.current == 0 {
-                    let fails = if crit {
-                        "два провала спасброска (крит)"
-                    } else {
-                        "провал спасброска от смерти"
-                    };
-                    out.push_str(&format!(" — {name} лежит на 0 хитов: {fails}"));
-                    if crit {
-                        let _ = session.death_failure(id);
-                    }
+                    out.push_str(&format!(
+                        " — {name} лежит на 0 хитов: провал спасброска от смерти"
+                    ));
                 }
             }
         }
