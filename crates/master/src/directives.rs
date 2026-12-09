@@ -471,26 +471,50 @@ pub fn narration_rolls(session: &mut Session, written: &str) {
     }
 }
 
-/// Лечение (`hp` с "heal") из команд рассказа, которого нет среди команд второго шага для той
-/// же цели.
-fn missing_heals(written: &str, blocks: &[String]) -> Vec<String> {
-    let heal_of = |v: &Value| {
-        (v.get("cmd").and_then(Value::as_str) == Some("hp")
-            && v.get("heal").and_then(Value::as_u64).is_some_and(|h| h > 0))
-        .then(|| v.get("character").and_then(Value::as_str).unwrap_or("").to_string())
+/// Важные команды рассказа, которые второй шаг потерял (0.11.2, Haiku): лечение члена отряда,
+/// начало и конец боя, выбывший участник, заклинание. Повтор того же второй шаг уже прислал —
+/// не берётся; начало боя — только когда боя нет, конец — только когда он идёт.
+fn missing_written(session: &Session, written: &str, blocks: &[String]) -> Vec<String> {
+    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let fold = |t: String| t.trim().to_lowercase().replace('ё', "е");
+    // Ключ команды: что сравнивать с командами второго шага; `None` — команда не из важных.
+    let key = |v: &Value| -> Option<String> {
+        match v.get("cmd").and_then(Value::as_str)? {
+            "hp" if v.get("heal").and_then(Value::as_u64).is_some_and(|h| h > 0) => {
+                Some(format!("heal|{}", text(v, "character")))
+            }
+            "combat" if v.get("start").and_then(Value::as_bool) == Some(true) => {
+                Some("combat-start".into())
+            }
+            "combat" if v.get("end").and_then(Value::as_bool) == Some(true) => {
+                Some("combat-end".into())
+            }
+            "combat" => v.get("set").map(|set| format!("combat-set|{}", fold(&text(set, "name")))),
+            "cast" => Some(format!("cast|{}|{}", text(v, "character"), fold(&text(v, "spell")))),
+            _ => None,
+        }
     };
-    let healed: Vec<String> = blocks
+    let sent: Vec<String> = blocks
         .iter()
         .flat_map(|b| commands(b))
         .filter_map(Result::ok)
-        .filter_map(|v| heal_of(&v))
+        .filter_map(|v| key(&v))
         .collect();
     let (_, written) = split(written);
     written
         .iter()
         .flat_map(|b| commands(b))
         .filter_map(Result::ok)
-        .filter(|v| heal_of(v).is_some_and(|who| !healed.contains(&who)))
+        .filter(|v| {
+            key(v).is_some_and(|k| {
+                !sent.contains(&k)
+                    && match k.as_str() {
+                        "combat-start" => !session.in_combat(),
+                        "combat-end" => session.in_combat(),
+                        _ => true,
+                    }
+            })
+        })
         .map(|v| v.to_string())
         .collect()
 }
@@ -1212,10 +1236,11 @@ pub fn apply_directives(session: &mut Session, reply: &str) -> MasterTurn {
         session.set_scene_now(&now);
     }
     let mut actions = run_blocks(session, &blocks, false);
-    // Второй шаг двухшагового хода потерял лечение члена отряда, записанное в рассказе (0.11.2,
-    // Haiku: «Сохранение жизни» +13 заменено уроном) — движок выполняет его сам.
+    // Второй шаг двухшагового хода потерял важное из рассказа (0.11.2, Haiku: «Сохранение
+    // жизни» +13 заменено уроном; начало боя не пришло — инициатива ушла в пустоту) — движок
+    // выполняет это сам.
     if clean_reply(&text).trim().is_empty() {
-        let missing = missing_heals(session.turn_written(), &blocks);
+        let missing = missing_written(session, session.turn_written(), &blocks);
         if !missing.is_empty() {
             actions.extend(run_blocks(session, &[missing.join("\n")], false));
         }
@@ -1561,6 +1586,16 @@ mod tests {
             "```engine\n{\"cmd\":\"rest\",\"kind\":\"long\"}\n{\"cmd\":\"xp_note\",\"text\":\"бой\",\"xp\":40}\n```",
         );
         assert!(turn.actions[0].summary.contains("Пометка опыта"), "{:?}", turn.actions);
+    }
+
+    #[test]
+    fn combat_start_lost_by_the_update_step_is_applied() {
+        let mut s = session();
+        let reply = "Двое идут к вам.\n```engine\n{\"cmd\":\"combat\",\"start\":true,\"foes\":[{\"name\":\"Головорез 1\",\"role\":\"головорез\"}]}\n```";
+        let (_, written, _) = narration_parts(reply);
+        narration_rolls(&mut s, &written);
+        apply_directives(&mut s, "```engine\n{\"cmd\":\"scene\",\"location\":\"Пирс\"}\n```");
+        assert!(s.in_combat(), "бой начат по команде рассказа");
     }
 
     #[test]
