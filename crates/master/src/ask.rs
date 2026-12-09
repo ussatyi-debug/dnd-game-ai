@@ -345,6 +345,52 @@ fn pick_damage(numbers: &[i32], dice: &str) -> Option<(Vec<i32>, String)> {
     }
 }
 
+/// Кубы на каждое попадание серии атак героя: на обычное — кубы урона из листа, на крит —
+/// вдвое. `None` — урон не от серии этого или прошлого хода.
+fn series_groups(session: &Session, sheet: &crate::rolls::SheetRoll) -> Option<(Vec<i32>, i32)> {
+    if sheet.d20 || !fold(&sheet.label).starts_with("урон") {
+        return None;
+    }
+    let hits = session.hero_series_hits(&sheet.label)?;
+    let (per, sides) = dice_size(&sheet.dice)?;
+    Some((hits.iter().map(|crit| if *crit { 2 * per } else { per }).collect(), sides))
+}
+
+/// Объявление урона серии: («3d10», попаданий, критов).
+fn series_dice(
+    session: &Session,
+    sheet: &crate::rolls::SheetRoll,
+) -> Option<(String, usize, usize)> {
+    let (groups, sides) = series_groups(session, sheet)?;
+    let per = dice_size(&sheet.dice)?.0;
+    let all: i32 = groups.iter().sum();
+    let crits = groups.iter().filter(|g| **g > per).count();
+    Some((format!("{all}d{sides}"), groups.len(), crits))
+}
+
+/// Кубы игрока, разложенные по попаданиям серии: суммы кубов каждого попадания.
+fn series_each(
+    session: &Session,
+    sheet: &crate::rolls::SheetRoll,
+    numbers: &[i32],
+) -> Option<Vec<i32>> {
+    let (groups, sides) = series_groups(session, sheet)?;
+    let need: i32 = groups.iter().sum();
+    if i32::try_from(numbers.len()).ok()? != need
+        || numbers.iter().any(|n| !(1..=sides).contains(n))
+    {
+        return None;
+    }
+    let mut at = 0;
+    let mut out = Vec::new();
+    for g in groups {
+        let g = usize::try_from(g).ok()?;
+        out.push(numbers[at..at + g].iter().sum());
+        at += g;
+    }
+    Some(out)
+}
+
 /// Урон нескольких попаданий: по кубам на каждое (группами подряд) или суммой на каждое.
 fn pick_hits(numbers: &[i32], dice: &str, hits: usize) -> Option<Vec<i32>> {
     let (count, sides) = dice_size(dice)?;
@@ -422,6 +468,9 @@ fn roll_of(
     }
     let sides = dice_size(kind).map_or(0, |(_, s)| s.unsigned_abs());
     let numbers = fitting(numbers, sides);
+    if let Some(each) = series_each(session, &sheet, &numbers) {
+        return Ok(PlayerRoll { dice: numbers, each, ..base });
+    }
     if count > 1 {
         let each = pick_hits(&numbers, kind, count).ok_or_else(|| {
             format!("числа {} — не {count} бросков {kind}: по {kind} на каждый", shown(&numbers))
@@ -859,7 +908,7 @@ pub fn expect_roll(session: &mut Session, cmd: &Value) -> Result<String, String>
         return Ok("Объявленный бросок игрока снят".into());
     }
     let level = level_of(cmd)?;
-    let count = count_of(cmd)?;
+    let mut count = count_of(cmd)?;
     // Цель через стрелку: «атака: Кинжал → Арбалетчик» (0.11.1) — урон движок спишет с неё.
     let (what, target) = split_target(text_of(cmd, "what"));
     let target = match opt_target(cmd) {
@@ -879,7 +928,24 @@ pub fn expect_roll(session: &mut Session, cmd: &Value) -> Result<String, String>
     // Кубы урона и лечения — по листу (0.11.2: «Священное пламя» на 4 уровне — 2d8 от мастера).
     // Вдвое больше кубов по листу — крит, его мастер объявляет сам.
     let mut dice_note = String::new();
-    if !sheet.d20 && !sheet.dice.is_empty() && !dice.is_empty() && dice != sheet.dice {
+    // Урон за попадания серии атак героя (лучи) — один бросок: кубы на каждое попадание, у
+    // крита вдвое; движок раскладывает их сам (0.11.3: «2d10» за два луча стало «1d10», крит
+    // луча потерялся).
+    let series = series_dice(session, &sheet);
+    if let Some((all, hits, crits)) = series {
+        dice = all;
+        count = 1;
+        let crit = if crits > 0 {
+            format!(", у крита ({crits}) — вдвое")
+        } else {
+            String::new()
+        };
+        dice_note = format!(
+            " (за попадания серии: {hits} × {}{crit} — один бросок {dice}, движок разложит кубы \
+по попаданиям)",
+            sheet.dice
+        );
+    } else if !sheet.d20 && !sheet.dice.is_empty() && !dice.is_empty() && dice != sheet.dice {
         let parts = |d: &str| -> Option<(u32, u32)> {
             let (n, s) = d.split_once('d')?;
             Some((if n.is_empty() { 1 } else { n.parse().ok()? }, s.parse().ok()?))
@@ -1263,6 +1329,44 @@ mod tests {
         assert_eq!((roll.each.clone(), roll.total()), (vec![11, 8, 8], 27));
         let roll = read(&s, "6d6: 6 + 4 + 6 + 4 + 3 + 3 = 26").roll.unwrap();
         assert_eq!(roll.each, vec![10, 10, 6]);
+    }
+
+    #[test]
+    fn series_damage_is_one_roll_split_by_hits() {
+        let mut s = session();
+        s.start_combat(
+            vec![dnd_engine::NewFighter {
+                name: "Голем".into(),
+                ac: Some(15),
+                hp_max: Some(80),
+                ..Default::default()
+            }],
+            false,
+            &[],
+        )
+        .unwrap();
+        declare(
+            &mut s,
+            json!({"cmd":"expect_roll","what":"атака: Мистический заряд → Голем","count":3}),
+        );
+        let ask = read(&s, "3d20: 19 + 9 + 1 = 29");
+        s.set_turn_ask(ask);
+        let note = s.apply_hero_roll().unwrap();
+        assert!(
+            note.contains("крит (Великий Окуляр)") && note.contains("попаданий 2 из 3"),
+            "{note}"
+        );
+        // Мастер просит «2d10» за два луча — движок объявляет один бросок 3d10 (крит вдвое).
+        let line = expect_roll(
+            &mut s,
+            &json!({"cmd":"expect_roll","what":"урон: Мистический заряд → Голем","dice":"2d10"}),
+        )
+        .unwrap();
+        assert!(line.contains("(3d10)") && line.contains("у крита (1)"), "{line}");
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        let roll = read(&s, "3d10: 8 + 6 + 5 = 19").roll.unwrap();
+        assert_eq!(roll.each, vec![14, 5]);
+        assert_eq!(roll.total(), 19 + 2 * roll.modifier);
     }
 
     #[test]

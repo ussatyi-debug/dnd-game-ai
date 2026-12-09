@@ -296,6 +296,8 @@ export function saveState(): Promise<unknown> {
 export interface MasterRequest {
   system: string;
   turn: string;
+  /** Итог броска героя, внесённого движком в бой, — строкой в чат (0.11.3). */
+  hero_roll?: string | null;
 }
 
 export function masterContext(
@@ -1047,6 +1049,8 @@ export interface ModelInfo {
 
 export interface MasterReply {
   text: string;
+  /** Итог броска героя, внесённого движком в бой, — строкой перед рассказом (0.11.3). */
+  hero_roll?: string | null;
   provider: Provider;
   model: string;
   actions: MasterAction[];

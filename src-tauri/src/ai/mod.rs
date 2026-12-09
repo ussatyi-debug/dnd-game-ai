@@ -122,6 +122,8 @@ pub struct MasterReply {
     /// Разбивка самого большого запроса хода по блокам, в символах: кодекс, снимок сцены,
     /// история, сообщение хода.
     pub blocks: Vec<PromptBlock>,
+    /// Итог броска героя, внесённого движком в бой, — строкой перед рассказом (0.11.3).
+    pub hero_roll: Option<String>,
 }
 
 /// Блок запроса для «Логирования».
@@ -547,6 +549,7 @@ pub async fn chat_with(
         fresh_tokens,
         requests: 1,
         blocks: Vec::new(),
+        hero_roll: None,
     })
 }
 

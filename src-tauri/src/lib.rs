@@ -996,6 +996,7 @@ async fn ai_chat(
         narration.as_deref().unwrap_or(""),
     );
     let system = request.system_parts;
+    let hero_roll = request.hero_roll;
     let mut history = history;
     if let Some(last) = history.iter_mut().rev().find(|m| m.role == ai::Role::Player) {
         last.text = request.turn;
@@ -1073,6 +1074,7 @@ async fn ai_chat(
         reply.requests = total.requests;
     }
     reply.blocks = blocks;
+    reply.hero_roll = hero_roll;
     // Выражения пула кубов [[1d8+3]]: итог считает движок из кубов хода и подставляет в текст.
     // В двухшаговом ходе урон по отряду учтёт второй шаг по числам из рассказа.
     let pooled = dnd_master::resolve_pool(&mut *lock(&session)?, &full, !two_step);

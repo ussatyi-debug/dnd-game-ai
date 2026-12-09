@@ -51,11 +51,14 @@ pub struct MasterRequest {
     /// Claude кэширует каждый блок своей меткой.
     pub system_parts: Vec<String>,
     pub turn: String,
+    /// Итог броска героя, внесённого движком в бой, — строкой в чат игрока: «атака: Никис →
+    /// Голем — 28 (попадание, крит на 19: Великий Окуляр)» (0.11.3).
+    pub hero_roll: Option<String>,
 }
 
 impl MasterRequest {
     fn new(parts: Vec<String>, turn: String) -> Self {
-        Self { system: parts.join("\n"), system_parts: parts, turn }
+        Self { system: parts.join("\n"), system_parts: parts, turn, hero_roll: None }
     }
 }
 
@@ -997,7 +1000,9 @@ pub fn master_request_narrated(
     session.set_expected_roll(None);
     let turn = turn_message(session, &memo, &player_text, kb_extra, two_step, narration);
     let fixed = format!("{}{}", codex(session), party_sheets(session, short_sheet));
-    MasterRequest::new(vec![fixed, memo.system], turn)
+    let mut request = MasterRequest::new(vec![fixed, memo.system], turn);
+    request.hero_roll = session.hero_roll_shown();
+    request
 }
 
 /// Ответ движка на запрос мастера `query`.

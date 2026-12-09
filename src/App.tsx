@@ -760,7 +760,7 @@ export default function App() {
           reply.cached_tokens,
           reply.cache_write_tokens,
         );
-        const message = addMessage("master", reply.text, reply.model);
+        const message = addMessage("master", reply.hero_roll ? `${reply.hero_roll}\n\n${reply.text}` : reply.text, reply.model);
         readySignal();
         devLog.add(
           "engine",
@@ -898,10 +898,12 @@ export default function App() {
     const hasProse = (text: string) => text.replace(/```[\s\S]*?```/g, "").trim().length > 0;
     // Мастер оборвал ход на броске: числа есть, а чем кончилось — не написал.
     let brokenTail = false;
+    /** Итог броска героя, внесённого движком (атака, урон, лечение), — строкой перед рассказом. */
+    let heroLine = "";
     /** Итог хода: пустой рассказ (мастер прислал только команды) заменяется подсказкой. */
     const finish = (text: string) => {
       if (text.trim()) {
-        show(text);
+        show(heroLine ? `${heroLine}\n\n${text}` : text);
         return;
       }
       setMessages((prev) => prev.filter((m) => m.id !== reply.id));
@@ -919,6 +921,7 @@ export default function App() {
     let system = "";
     const withRolls = async (req: MasterRequest) => {
       system = req.system;
+      heroLine = req.hero_roll ?? "";
       history[history.length - 1] = { role: "player", text: req.turn };
       for (let round = 0; ; round++) {
         const text = await gen(system, history, showWith, controller.signal);
