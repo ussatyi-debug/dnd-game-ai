@@ -565,7 +565,7 @@ impl Session {
         let member =
             self.party.iter().find(|c| c.name == target.name).map(|c| (c.id.clone(), c.kind));
         let Some((id, kind)) = member else {
-            let report = self.note_combat_roll(
+            self.note_combat_roll(
                 crate::combat::CombatRollKind::Damage,
                 actor,
                 &target.name,
@@ -573,15 +573,18 @@ impl Session {
                 &line,
             );
             self.note_master_roll(&line);
-            return match report {
-                // 0 хитов — повержен сразу: больше не атакует и не цель (мёртв или без сознания
-                // — решает мастер командой combat set).
-                Some(r) if r.contains("0 хитов") => {
-                    let _ = self.set_fighter(&target.name, FighterStatus::Down);
-                    format!(", урон {damage} — {} падает", target.name)
-                }
-                _ => format!(", урон {damage}"),
-            };
+            // 0 хитов — повержен сразу: больше не атакует и не цель (мёртв или без сознания —
+            // решает мастер командой combat set). По счёту хитов, а не по тексту отчёта: «осталось
+            // 30 хитов» тоже содержит «0 хитов» (тест вживую: ветеран «падал» на 30 хитах).
+            let down = self.combat.as_ref().is_some_and(|c| {
+                c.find(&target.name)
+                    .is_some_and(|i| c.fighters[i].hp_left().is_some_and(|h| h <= 0))
+            });
+            if down {
+                let _ = self.set_fighter(&target.name, FighterStatus::Down);
+                return format!(", урон {damage} — {} падает", target.name);
+            }
+            return format!(", урон {damage}");
         };
         self.note_master_roll(&line);
         if target.downed {
@@ -818,6 +821,25 @@ mod tests {
         s.start_combat(vec![troll()], false, &[]).unwrap();
         s.prepare_attacks();
         assert!(s.prepared_reask("Ваш ход.").is_none());
+    }
+
+    #[test]
+    fn foe_with_thirty_hit_points_left_does_not_fall() {
+        let mut s = session();
+        let big = NewFighter {
+            name: "Ветеран".into(), hp_max: Some(1000), ac: Some(1), ..troll()
+        };
+        s.start_combat(vec![big], false, &[]).unwrap();
+        s.prepare_attacks();
+        let corvus = s.party().iter().find(|c| c.id == "npc.corvus").unwrap().name.clone();
+        for slot in 1..=3 {
+            if let Some(Ok(hit)) = s.resolve_prepared(&format!("{corvus}: а{slot} → Ветеран"))
+            {
+                assert!(!hit.text.contains("падает"), "{}", hit.text);
+            }
+        }
+        let c = s.combat().unwrap();
+        assert_eq!(c.fighters[c.find("Ветеран").unwrap()].status, FighterStatus::Active);
     }
 
     #[test]
