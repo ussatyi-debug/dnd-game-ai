@@ -1121,6 +1121,18 @@ fn run(session: &mut Session, cmd: &Value) -> Result<String, String> {
                     ));
                 }
             }
+            // Лечение из запаса хитов (Наложение рук паладина): "pool" — id ресурса, "by" — чей
+            // запас (по умолчанию — свой). Запас списывается на величину лечения (0.12.0, тест:
+            // Гюнтер лечил руками, а запас оставался 50/50).
+            if let (HpChange::Heal(n), Some(pool)) = (change, opt_text(cmd, "pool")) {
+                let by = opt_text(cmd, "by").map_or_else(|| character.clone(), str::to_string);
+                session
+                    .adjust_resource(&by, pool, -i32::try_from(n).unwrap_or(i32::MAX))
+                    .map_err(|e| format!("лечение не записано: {e}"))?;
+                let line = last_log(session);
+                engine(session.change_hp(&character, change))?;
+                return Ok(format!("{}; {line}", last_log(session)));
+            }
             engine(session.change_hp(&character, change))?;
             Ok(last_log(session))
         }
@@ -1258,6 +1270,7 @@ pub fn apply_directives(session: &mut Session, reply: &str) -> MasterTurn {
     if !now.is_empty() {
         session.set_scene_now(&now);
     }
+    let blocks = pool_heals(session, &text, blocks);
     let mut actions = run_blocks(session, &blocks, false);
     // Второй шаг двухшагового хода потерял важное из рассказа (0.11.2, Haiku: «Сохранение
     // жизни» +13 заменено уроном; начало боя не пришло — инициатива ушла в пустоту) — движок
@@ -1295,6 +1308,72 @@ pub fn apply_directives(session: &mut Session, reply: &str) -> MasterTurn {
         .collect();
     session.commit_master_turn(before, summaries);
     MasterTurn { text: clean_reply(&text), actions, fabricated: Vec::new() }
+}
+
+/// Рассказ называет Наложение рук, а лечение пришло без запаса (`hp heal` без "pool") и
+/// запас не тратился командой `resource` — движок сам ведёт лечение из запаса паладина отряда
+/// (0.12.0, тест: «Гюнтер возлагает руки» +20, запас 50/50). Паладин — единственный с запасом
+/// или названный в рассказе.
+fn pool_heals(session: &Session, text: &str, blocks: Vec<String>) -> Vec<String> {
+    const POOL: &str = "paladin.lay_on_hands";
+    let story = if clean_reply(text).trim().is_empty() { session.turn_narration() } else { text };
+    let folded = story.to_lowercase().replace('ё', "е");
+    if !(folded.contains("наложени") || folded.contains("возлага") || folded.contains("возлож"))
+        || !folded.contains("рук")
+    {
+        return blocks;
+    }
+    let owners: Vec<&dnd_engine::Character> =
+        session.party().iter().filter(|c| c.resource(POOL).is_some()).collect();
+    // Названный в рассказе: по началу одного из слов имени («Гюнтер» → «гюнт»).
+    let named: Vec<&&dnd_engine::Character> = owners
+        .iter()
+        .filter(|c| {
+            c.name
+                .split(|ch: char| !ch.is_alphabetic())
+                .filter(|w| w.chars().count() > 3)
+                .any(|w| folded.contains(&w.to_lowercase().chars().take(4).collect::<String>()))
+        })
+        .collect();
+    let by = match (owners.as_slice(), named.as_slice()) {
+        ([one], _) | (_, [one]) => one.id.clone(),
+        _ => return blocks,
+    };
+    let parsed: Vec<Vec<Result<Value, String>>> = blocks.iter().map(|b| commands(b)).collect();
+    let is_bare_heal = |v: &Value| {
+        command_name(v) == "hp"
+            && v.get("heal").and_then(Value::as_u64).is_some_and(|h| h > 0)
+            && v.get("pool").is_none()
+    };
+    let spent_by_resource = parsed.iter().flatten().filter_map(|c| c.as_ref().ok()).any(|v| {
+        command_name(v) == "resource" && v.get("resource").and_then(Value::as_str) == Some(POOL)
+    });
+    // Лечение одно — иначе неясно, какое из них руками (зелье, заклинание).
+    let heals = parsed.iter().flatten().filter_map(|c| c.as_ref().ok()).filter(|v| is_bare_heal(v));
+    if spent_by_resource || heals.count() != 1 {
+        return blocks;
+    }
+    blocks
+        .into_iter()
+        .zip(parsed)
+        .map(|(block, cmds)| {
+            let all_ok = cmds.iter().all(Result::is_ok);
+            if !all_ok || !cmds.iter().flatten().any(is_bare_heal) {
+                return block;
+            }
+            cmds.into_iter()
+                .flatten()
+                .map(|mut v| {
+                    if is_bare_heal(&v) {
+                        v["pool"] = Value::from(POOL);
+                        v["by"] = Value::from(by.clone());
+                    }
+                    v.to_string()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .collect()
 }
 
 /// Команды, которые вне игры двигают мир: отдых, бой, найм, покупка, заклинание, переписывание
@@ -1785,6 +1864,35 @@ mod tests {
             "((Бросок 7 записан.))\n\nЭто по вопросу вне игры. Если вопросов больше нет, продолжаем?"
         ));
         assert!(!out_of_game_reply("((Шёпот.)) Стражник поворачивается к вам и долго смотрит."));
+    }
+
+    #[test]
+    fn lay_on_hands_spends_the_paladin_pool() {
+        let mut s = session();
+        s.change_hp("pc.nikis", HpChange::Damage(40)).unwrap();
+        let pool = |s: &Session| {
+            s.character("npc.gunther").unwrap().resource("paladin.lay_on_hands").unwrap().current()
+        };
+        // Рассказ называет Наложение рук, команда — голое лечение: запас движок спишет сам.
+        let turn = apply_directives(
+            &mut s,
+            "Гюнтер возлагает руки на плечо Никиса.\n```engine\n{\"cmd\":\"hp\",\"character\":\"pc.nikis\",\"heal\":20}\n```",
+        );
+        assert!(turn.actions.iter().all(|a| a.ok), "{:?}", turn.actions);
+        assert_eq!(pool(&s), 30);
+        // Явный запас в команде; больше, чем осталось, — лечение не записано.
+        let turn = apply_directives(
+            &mut s,
+            "```engine\n{\"cmd\":\"hp\",\"character\":\"pc.nikis\",\"heal\":40,\"pool\":\"paladin.lay_on_hands\",\"by\":\"npc.gunther\"}\n```",
+        );
+        assert!(!turn.actions[0].ok);
+        assert_eq!(pool(&s), 30);
+        // Лечение без рук запас не трогает.
+        apply_directives(
+            &mut s,
+            "Никис пьёт зелье.\n```engine\n{\"cmd\":\"hp\",\"character\":\"pc.nikis\",\"heal\":7}\n```",
+        );
+        assert_eq!(pool(&s), 30);
     }
 
     #[test]

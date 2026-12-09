@@ -121,7 +121,7 @@ pub(crate) fn codex_text(campaign: Option<(&str, &str)>, hero_id: &str) -> Strin
 const RULES: &[(&[&str], &str)] = &[
     (
         &["hp"],
-        r#"{"cmd":"hp","character":"pc.hero","damage":12} — урон (сначала снимаются временные хиты); "heal":8 — лечение; "temp":8 — временные хиты. Урон члену отряда из пула — выражением [[2d8+3 > id]], без hp."#,
+        r#"{"cmd":"hp","character":"pc.hero","damage":12} — урон (сначала снимаются временные хиты); "heal":8 — лечение (Наложение рук — с "pool":"paladin.lay_on_hands","by":"id паладина": запас спишется сам); "temp":8 — временные хиты. Урон члену отряда из пула — выражением [[2d8+3 > id]], без hp."#,
     ),
     (
         &["resource"],
