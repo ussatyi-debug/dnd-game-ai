@@ -41,7 +41,7 @@ export async function loadOrigins(kind: OriginKind): Promise<OriginEntry[]> {
     return SPECIES.map((s) => ({ id: s.id, name: s.name, sub: `${s.size}, ${SOURCE[s.source]}`, data: s }));
   }
   if (kind === "backgrounds") {
-    return BACKGROUNDS.map((b) => ({ id: b.id, name: b.name, sub: SOURCE[b.source], data: b }));
+    return BACKGROUNDS.map((b) => ({ id: b.id, name: b.name, sub: SOURCE[b.source] ?? "", data: b }));
   }
   const doc = (await (await fetch(featuresUrl)).json()) as { records: Record<string, RawFeature> };
   const late = Object.values(doc.records).filter((f) => !f.subclass && f.level >= 16);
