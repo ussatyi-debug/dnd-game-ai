@@ -222,7 +222,6 @@ impl Character {
         (20, None)
     }
 
-    /// Штраф истощения к тестам d20 по правилам 2024 года: 2 × уровень (0.11.2).
     /// Персонаж мёртв: состояние «Мёртв» в листе (0.11.3).
     pub fn is_dead(&self) -> bool {
         self.profile.conditions.iter().any(|x| {
@@ -236,6 +235,7 @@ impl Character {
         self.profile.conditions.iter().any(|x| x.to_lowercase().starts_with("стабил"))
     }
 
+    /// Штраф истощения к тестам d20 по правилам 2024 года: 2 × уровень (0.11.2).
     pub fn exhaustion_penalty(&self) -> i32 {
         2 * i32::from(self.profile.exhaustion)
     }

@@ -813,7 +813,7 @@ export default function App() {
       })
       .catch((e: unknown) => {
         setFailed({ playerId: playerMessage.id, partialId: null });
-        devLog.add("error", "Мастер не ответил", errorText(e));
+        devLog.add("error", "Мастер не ответил", e instanceof Error ? `${e.name}: ${e.message}\n${e.stack ?? ""}` : errorText(e));
         if (!controller.signal.aborted) addMessage("system", errorText(e));
       })
       .finally(() => setThinking(false));
@@ -1077,7 +1077,15 @@ export default function App() {
         const partial = typeof e === "object" && e !== null && "text" in e ? (e as { text?: string }).text : undefined;
         if (partial) show(`${partial}\n\n(ответ прерван)`);
         setFailed({ playerId: playerMessage.id, partialId: partial ? reply.id : null });
-        devLog.add("error", "Мастер не ответил", typeof e === "string" ? e : sampleErrorText(e));
+        // Ошибка не от Claude (исключение движка или кода) — в «Логирование» целиком (0.11.3:
+        // «Мастер не ответил» без причины, повтор помогал).
+        const detail =
+          e instanceof Error
+            ? `${e.name}: ${e.message}\n${e.stack ?? ""}`
+            : typeof e === "string"
+              ? e
+              : `${sampleErrorText(e)}\n${JSON.stringify(e)}`;
+        devLog.add("error", "Мастер не ответил", detail);
         addMessage("system", typeof e === "string" ? e : sampleErrorText(e));
       })
       .finally(() => setThinking(false));
