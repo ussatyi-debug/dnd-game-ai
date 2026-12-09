@@ -495,7 +495,15 @@ impl Character {
         let mut out = self.profile.attacks.clone();
         let has = out.iter().any(|a| a.name.to_lowercase().contains("безоруж"));
         if !has && self.kind != crate::character::CharacterKind::Familiar {
-            out.push(unarmed_strike());
+            let mut strike = unarmed_strike();
+            // «Кабацкий драчун» — 1d4 + СИЛ (0.11.2: у Йоста в листе было «1 + 3»).
+            if self.profile.features.iter().any(|f| f.name.trim() == "Кабацкий драчун")
+            {
+                strike.damage_dice = "1d4".into();
+                strike.notes =
+                    "есть у каждого; Кабацкий драчун — 1d4, единицы перебрасываются".into();
+            }
+            out.push(strike);
         }
         out
     }
@@ -595,6 +603,21 @@ mod tests {
 
     fn member(id: &str) -> Character {
         demo_party().into_iter().find(|c| c.id == id).unwrap()
+    }
+
+    #[test]
+    fn tavern_brawler_hits_harder_unarmed() {
+        let mut c = member("pc.nikis");
+        let plain = c.attacks_with_unarmed().into_iter().find(|a| a.name == UNARMED).unwrap();
+        assert_eq!(plain.damage_dice, "1");
+        c.profile.features.push(Feature {
+            name: "Кабацкий драчун".into(),
+            source: "Черта".into(),
+            text: String::new(),
+            resource_id: None,
+        });
+        let brawler = c.attacks_with_unarmed().into_iter().find(|a| a.name == UNARMED).unwrap();
+        assert_eq!(brawler.damage_dice, "1d4");
     }
 
     #[test]
