@@ -169,6 +169,28 @@ impl Session {
         self.turn_start.take().unwrap_or_else(|| self.checkpoint())
     }
 
+    /// Бой закрыт, а мастер третий ход не оставил пометку опыта (0.11.2, Haiku дважды пропустил
+    /// напоминание): пометку по бестиарию пишет движок — опыт противников, поделённый на отряд.
+    fn reward_forgotten_battle(&mut self) {
+        if !self.battle_unrewarded {
+            return;
+        }
+        self.battle_unrewarded_turns = self.battle_unrewarded_turns.saturating_add(1);
+        if self.battle_unrewarded_turns < 3 || self.combat_xp_hint == 0 {
+            return;
+        }
+        let party = u32::try_from(self.party.len()).unwrap_or(1).max(1);
+        let each = self.combat_xp_hint / party;
+        let label = match self.combat_xp_label.trim() {
+            "" => "Бой".to_string(),
+            l => l.to_string(),
+        };
+        let text = format!("{label} — по бестиарию (пометку записал движок)");
+        if self.note_xp(&text, each).is_ok() {
+            self.log(format!("Пометка опыта движком: {text}, по {each} на каждого"));
+        }
+    }
+
     /// Завершает ход мастера: если состояние изменилось, ход можно будет отменить.
     pub fn commit_master_turn(&mut self, before: Checkpoint, actions: Vec<String>) {
         // Сцена сменилась (новое место, день, сон, скачок времени), а сводку «СЕЙЧАС» в этом ходу
@@ -202,7 +224,9 @@ impl Session {
         } else if self.battle_seen {
             self.battle_seen = false;
             self.battle_unrewarded = true;
+            self.battle_unrewarded_turns = 0;
         }
+        self.reward_forgotten_battle();
         self.age_due_timers();
         self.age_met_unknown();
         // Бой кончился — очередь инициативы больше не нужна.

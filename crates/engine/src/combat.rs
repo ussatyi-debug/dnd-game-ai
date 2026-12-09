@@ -1113,7 +1113,9 @@ impl Session {
             self.scene.mood = Mood::Calm;
         }
         self.battle_unrewarded = true;
+        self.battle_unrewarded_turns = 0;
         self.combat_xp_hint = xp;
+        self.combat_xp_label = format!("Бой ({place}) с: {foes}");
         let summary = format!("Бой окончен: {outcome}");
         self.log(summary.clone());
         Ok(summary)
@@ -1478,6 +1480,24 @@ mod tests {
         assert!(s.battle_unrewarded());
         assert!(s.chronicle().iter().any(|n| n.text.contains("Нелла")));
         assert!(s.notes.iter().any(|n| n.title.starts_with("Бой:") && n.text.contains("Итог")));
+    }
+
+    #[test]
+    fn forgotten_battle_xp_is_noted_by_the_engine() {
+        let mut s = session();
+        let bandit = NewFighter { xp: 50, ..foe("Бандит", 11) };
+        s.start_combat(vec![bandit], false, &[]).unwrap();
+        s.end_combat("победа", None).unwrap();
+        let party = u32::try_from(s.party().len()).unwrap();
+        for turn in 1..=3 {
+            assert!(s.xp_log.is_empty(), "ход {turn}: рано");
+            let before = s.checkpoint();
+            s.commit_master_turn(before, Vec::new());
+        }
+        let note = s.xp_log.last().expect("пометку записал движок");
+        assert_eq!(note.xp, 50 / party);
+        assert!(note.text.contains("Бандит"), "{}", note.text);
+        assert!(!s.battle_unrewarded());
     }
 
     #[test]

@@ -383,6 +383,10 @@ pub struct Session {
     pub(crate) battle_seen: bool,
     /// Бой кончился, а пометки опыта за него ещё нет — движок напоминает мастеру.
     pub(crate) battle_unrewarded: bool,
+    /// Ходов мастера с конца боя без пометки опыта; на третьем пометку пишет движок (0.11.2).
+    pub(crate) battle_unrewarded_turns: u8,
+    /// Чем был последний закрытый бой («Бой (место) с: …») — для пометки опыта движком.
+    pub(crate) combat_xp_label: String,
     /// NPC из «Мира» или журнала мастера, названные в рассказе, без карточки игрока
     /// «Известные NPC»: id карточки и сколько ходов уже напоминали (в сохранение не идёт).
     pub(crate) met_unknown: Vec<(String, u8)>,
@@ -578,6 +582,8 @@ impl Session {
             quiet_battle_turns: 0,
             battle_seen: false,
             battle_unrewarded: false,
+            battle_unrewarded_turns: 0,
+            combat_xp_label: String::new(),
             met_unknown: Vec::new(),
             turn_note_start: u64::MAX,
             turn_rolls: Vec::new(),
