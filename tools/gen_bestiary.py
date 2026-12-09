@@ -34,7 +34,19 @@ def build():
         "// Создано tools/gen_bestiary.py из data/rules/monsters.json (SRD 5.2.1, CC-BY-4.0). Не править вручную.",
         "",
         "/// id, имя, КД, хиты, опыт, ПО, атаки, модификатор ЛОВ (инициатива), спасброски.",
-        "pub(crate) const BESTIARY: &[(&str, &str, i32, u32, u32, &str, &str, i32, &str)] = &[",
+        "pub(crate) type Beast = (",
+        "    &'static str,",
+        "    &'static str,",
+        "    i32,",
+        "    u32,",
+        "    u32,",
+        "    &'static str,",
+        "    &'static str,",
+        "    i32,",
+        "    &'static str,",
+        ");",
+        "",
+        "pub(crate) const BESTIARY: &[Beast] = &[",
     ]
     for key in sorted(records):
         m = records[key]
