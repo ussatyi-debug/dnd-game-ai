@@ -1055,6 +1055,11 @@ export default function App() {
         // свежая панель отряда, как у игрового хода (0.11.2).
         const oocActions = narration.out_of_game ? (narration.actions ?? []) : [];
         recordTurn(reply.id, { actions: oocActions, fabricated: [], rolls: rolled, raw, model: `${tierName} · ${size}` });
+        // Двухшаговый ход: голые строки бросков и несходившие бойцы — так же, как в одношаговом.
+        if (!narration.out_of_game) {
+          noteBareRolls(playerMessage.id, raw[0] ?? "");
+          noteSilentFighters(playerMessage.id, raw[0] ?? "");
+        }
         const written = `${carried}${narration.written}`.trim();
         // Ответ вне игры «((…))» — второй шаг не нужен: мир стоит.
         if (narration.out_of_game) {
