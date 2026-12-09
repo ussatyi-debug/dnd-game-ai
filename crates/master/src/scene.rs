@@ -686,6 +686,7 @@ fn scene_now_lines(session: &Session) -> Vec<String> {
 /// кубов, подсказка, заявка.
 fn turn_message(
     session: &Session,
+    prepared: &[String],
     memo: &MasterMemo,
     player_text: &str,
     kb_extra: &str,
@@ -885,6 +886,20 @@ move к герою; весть или задержка — расскажи; в�
 combat set. Бой кончился — combat end с исходом.\n\n",
         );
     }
+    if !prepared.is_empty() {
+        out.push_str("[ГОТОВЫЕ АТАКИ — движок уже бросил атаки бойцов на этот ход]\n");
+        for line in prepared {
+            out.push_str(line);
+            out.push('\n');
+        }
+        out.push_str(
+            "Боец, чья очередь прошла, атакует только отсюда: в рассказе — метка [[Тролль 1: а1 → Гюнтер]] \
+(номер атаки и цель); итог, исход и урон движок подставит сам. Исход описывай ровно таким, как в строке: \
+«мимо» — промах, «крит» — крит. Помеха или укрытие, которых движок не знает, — после «|»: \
+[[Бандит 1: а1 → Никис | помеха]]. Не атакует (бежит, колдует, ждёт) — [[Гидра: ждёт]]; заклинания и \
+проверки — пулом. Отдельных бросков атаки и урона этим бойцам не пиши.\n\n",
+        );
+    }
     let order = session.initiative_order();
     if !order.is_empty() {
         let line: Vec<String> = order.iter().map(|(n, v)| format!("{n} — {v}")).collect();
@@ -1023,7 +1038,9 @@ pub fn master_request_narrated(
     // Объявленный бросок живёт только до следующей заявки игрока (0.10.8): использован он или
     // нет — снимается; новый объявит мастер командой expect_roll в этом ходу.
     session.set_expected_roll(None);
-    let turn = turn_message(session, &memo, &player_text, kb_extra, two_step, narration);
+    // Готовые атаки бойцов на ход (пак 0.12.0, H2): исходы до рассказа.
+    let prepared = session.prepare_attacks();
+    let turn = turn_message(session, &prepared, &memo, &player_text, kb_extra, two_step, narration);
     let fixed = format!("{}{}", codex(session), party_sheets(session, short_sheet));
     let mut request = MasterRequest::new(vec![fixed, memo.system], turn);
     let shown: Vec<String> = session.hero_roll_shown().into_iter().chain(saves).collect();

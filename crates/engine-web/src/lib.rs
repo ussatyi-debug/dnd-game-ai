@@ -53,6 +53,10 @@ pub enum Request {
     MasterNarration {
         text: String,
     },
+    /// Бойцы с готовыми атаками, не сходившие в ходе мастера (пак 0.12.0): строка повтора хода.
+    PreparedReask {
+        text: String,
+    },
     /// Ход для истории мастера (H1, 0.11.3): ответ модели с тегами пула, без блоков команд и
     /// «СЕЙЧАС». Состояние не меняет.
     MasterHistoryText {
@@ -535,6 +539,7 @@ fn dispatch(session: &mut Session, request: Request) -> Result<Value, String> {
         Request::MasterRepair { text } => to_value(dnd_master::apply_repair(session, &text)),
         Request::MasterTurnCheck { text } => to_value(dnd_master::turn_check(session, &text)),
         Request::MasterHistoryText { text } => to_value(dnd_master::narration_parts(&text).0),
+        Request::PreparedReask { text } => to_value(session.prepared_reask(&text)),
         Request::MasterApplyTurnCheck { text } => {
             to_value(dnd_master::apply_turn_check(session, &text))
         }

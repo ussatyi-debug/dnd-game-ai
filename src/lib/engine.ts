@@ -330,6 +330,12 @@ export function masterHistoryText(text: string): Promise<string> {
   return call<string>("master_history_text", { text });
 }
 
+/** Бойцы с готовыми атаками, не сходившие в ходе мастера (пак 0.12.0): заметка для повтора
+ *  хода; `null` — повтор не нужен. */
+export function preparedReask(text: string): Promise<string | null> {
+  return call<string | null>("prepared_reask", { text });
+}
+
 export function masterNarration(text: string): Promise<MasterNarration> {
   return call<MasterNarration>("master_narration", { text });
 }

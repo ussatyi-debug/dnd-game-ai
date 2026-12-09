@@ -146,6 +146,8 @@ interface Result {
   silentFighters: string[];
   shortMultiattack: string[];
   ifHits: number;
+  /** Бойцы с готовыми атаками не сходили — игра переспросила бы ход (0.12.0). */
+  reask: boolean;
   text: string;
   raw: string[];
 }
@@ -174,6 +176,7 @@ async function runCase(c: Case, run: number): Promise<Result> {
     silentFighters: [],
     shortMultiattack: [],
     ifHits: 0,
+    reask: false,
     text: "",
     raw,
   };
@@ -268,6 +271,11 @@ async function runCase(c: Case, run: number): Promise<Result> {
       const need = perTurn(f.notes);
       if (mine > 0 && mine < need) result.shortMultiattack.push(`${f.name}: ${mine} из ${need}`);
     }
+    try {
+      result.reask = Boolean(engine.call<string | null>({ cmd: "prepared_reask", text: raw[0] ?? "" }));
+    } catch {
+      // До 0.12.0 такой команды нет.
+    }
     result.ok = true;
   } catch (e) {
     result.error = e instanceof Error ? e.message : String(e);
@@ -310,6 +318,7 @@ const report = [
   `| Мультиатака недобрана | ${sum((r) => r.shortMultiattack.length)} |`,
   `| «Если попадёт» в рассказе | ${sum((r) => r.ifHits)} |`,
   `| Выдуманные броски | ${sum((r) => r.fabricated.length)} |`,
+  `| Повтор хода: бойцы не сходили | ${sum((r) => (r.reask ? 1 : 0))} |`,
   "",
   "| Ситуация | № | Ошибка | Запросов | Отказы | Повтор | Проверка | Голые | Атак | Попад. без урона | Без броска | Мультиатака | «Если попадёт» | Выдумано | Токены вход / выход | с |",
   "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",

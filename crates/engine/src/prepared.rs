@@ -1,0 +1,785 @@
+//! Готовые атаки бойцов (пак 0.12.0, H2): движок бросает атаки противников и спутников до
+//! рассказа и даёт мастеру исходы по целям. Мастер выбирает цель меткой
+//! `[[Тролль 1: а1 → Гюнтер]]` и описывает; движок по метке записывает попадание, урон и крит.
+//!
+//! Ход мастера в бою: [`Session::prepare_attacks`] — блок «[ГОТОВЫЕ АТАКИ]» в заявку;
+//! [`Session::resolve_prepared`] — метка из рассказа; [`Session::prepared_missing`] — кто из
+//! бойцов не сходил (повтор хода) и кто недобрал атак (замечание в следующий ход).
+
+use crate::character::CharacterKind;
+use crate::combat::{AttackPlan, FighterAttack, FighterStatus, Side};
+use crate::master_ops::HpChange;
+use crate::rng::DiceRng;
+use crate::session::{ExpectedRoll, Session};
+
+/// Сколько вариантов атаки показывать на место (у спутника — оружие и заговор).
+const MAX_OPTIONS: usize = 2;
+
+/// Вариант атаки на место: атака и брошенный урон (обычный и при крите).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedOption {
+    pub attack: FighterAttack,
+    pub damage: i64,
+    pub crit_damage: i64,
+}
+
+/// Место атаки бойца: два d20 (второй — для преимущества и помехи) и варианты атаки.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedSlot {
+    pub d20: [u32; 2],
+    pub options: Vec<PreparedOption>,
+    pub used: bool,
+}
+
+/// Готовые атаки бойца на ход.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedFighter {
+    pub name: String,
+    pub side: Side,
+    pub slots: Vec<PreparedSlot>,
+    /// Мастер отметил «ждёт»: бойцу не нужны атаки в этот ход.
+    pub waited: bool,
+}
+
+/// Готовые атаки хода мастера.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Prepared {
+    pub turn: u64,
+    pub fighters: Vec<PreparedFighter>,
+    /// Замечание о прошлом ходе (недобранные атаки).
+    pub note: Option<String>,
+}
+
+/// Исход метки.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedHit {
+    /// Строка в рассказ: «Тролль 1 → Гюнтер — 24 (попадание), урон 11».
+    pub text: String,
+    /// Строка журнала: кто, чем, кубы, итог, исход.
+    pub line: String,
+    pub actor: String,
+    /// Натуральный d20 (выбранный); `None` — «ждёт».
+    pub d20: Option<u32>,
+    pub total: i64,
+}
+
+/// Цель атаки: имя, КД, лежит на 0 хитов (член отряда).
+#[derive(Debug, Clone)]
+struct Target {
+    name: String,
+    ac: i32,
+    downed: bool,
+}
+
+fn fold(text: &str) -> String {
+    text.trim().to_lowercase().replace('ё', "е")
+}
+
+/// «1d8+5 дробящий» → («1d8», 5); «2d6 + 1d4 + 3» → («2d6+1d4», 3).
+fn split_damage(text: &str) -> (String, i32) {
+    let head: String =
+        text.chars().take_while(|c| c.is_ascii_digit() || " +-dDкК".contains(*c)).collect();
+    let mut dice = Vec::new();
+    let mut flat = 0i32;
+    let mut sign = 1;
+    for token in head.replace(' ', "").split_inclusive(['+', '-']) {
+        let body = token.trim_end_matches(['+', '-']);
+        if body.contains(['d', 'D', 'к', 'К']) {
+            dice.push(body.replace(['D', 'к', 'К'], "d"));
+        } else if let Ok(n) = body.parse::<i32>() {
+            flat += sign * n;
+        }
+        sign = if token.ends_with('-') { -1 } else { 1 };
+    }
+    (dice.join("+"), flat)
+}
+
+/// Атак за действие у спутника: «2 атаки за действие» в атаке листа, иначе по классу 2024
+/// (Дополнительная атака с 5 уровня; у воина 11 — три, 20 — четыре).
+fn companion_attacks_per_turn(c: &crate::character::Character, notes: &[String]) -> usize {
+    for n in notes {
+        let lower = n.to_lowercase();
+        if let Some(pos) = lower.find(" атак") {
+            let head = lower[..pos].trim_end();
+            let digit = head.chars().last().and_then(|ch| ch.to_digit(10));
+            if let Some(d) = digit.filter(|d| *d >= 1) {
+                return d as usize;
+            }
+        }
+    }
+    let mut best = 1;
+    for cl in &c.classes {
+        let class = fold(&cl.class);
+        let extra = [
+            "fighter",
+            "воин",
+            "barbarian",
+            "варвар",
+            "paladin",
+            "паладин",
+            "ranger",
+            "следопыт",
+            "monk",
+            "монах",
+        ];
+        if extra.iter().any(|e| class.starts_with(e)) && cl.level >= 5 {
+            best = best.max(2);
+        }
+        if (class.starts_with("fighter") || class.starts_with("воин")) && cl.level >= 11 {
+            best = best.max(if cl.level >= 20 { 4 } else { 3 });
+        }
+    }
+    best
+}
+
+/// Имя цели в метке: целиком, началом или словом имени с падежом («Никис», «Гюнтера», «Тролль 1»).
+fn same_name(name: &str, key: &str) -> bool {
+    let name = fold(name);
+    if key.is_empty() {
+        return false;
+    }
+    if name == key || name.starts_with(key) {
+        return true;
+    }
+    let stem = |w: &str| w.chars().take(4).collect::<String>();
+    // Все слова метки — в имени (по началу слова): «Тролль 1» не совпадёт с «Тролль 2».
+    key.split_whitespace().all(|k| {
+        name.split_whitespace().any(|w| {
+            if k.chars().all(|c| c.is_ascii_digit()) || k.chars().count() < 4 {
+                w == k
+            } else {
+                w.starts_with(&stem(k))
+            }
+        })
+    })
+}
+
+/// Итог атаки против КД: (попадание, крит).
+fn hits(nat: u32, total: i64, ac: i32) -> (bool, bool) {
+    if nat == 20 {
+        return (true, true);
+    }
+    (nat != 1 && total >= i64::from(ac), false)
+}
+
+/// Исход одного варианта по всем целям словами.
+fn verdict(nat: u32, total: i64, targets: &[Target]) -> String {
+    if nat == 20 {
+        return "натуральная 20 — крит по любому".into();
+    }
+    if nat == 1 {
+        return "натуральная 1 — промах".into();
+    }
+    let standing: Vec<&Target> = targets.iter().filter(|t| !t.downed).collect();
+    if standing.is_empty() {
+        return format!("{total}");
+    }
+    let (hit, miss): (Vec<&Target>, Vec<&Target>) =
+        standing.iter().partition(|t| total >= i64::from(t.ac));
+    let list = |v: &[&Target]| {
+        v.iter().map(|t| format!("{} (КД {})", t.name, t.ac)).collect::<Vec<_>>().join(", ")
+    };
+    match (hit.is_empty(), miss.is_empty()) {
+        (true, _) => format!("{total}: мимо всех"),
+        (_, true) => format!("{total}: попадает по всем"),
+        _ if hit.len() <= miss.len() => {
+            format!("{total}: попадает по {}, мимо остальных", list(&hit))
+        }
+        _ => format!("{total}: попадает по всем, кроме {}", list(&miss)),
+    }
+}
+
+impl Session {
+    /// Атаки бойца на ход: у противника — из боя (бестиарий, мастер), у спутника — из листа.
+    fn fighter_plan(&self, party_id: &str, plan: &AttackPlan) -> AttackPlan {
+        if party_id.is_empty() {
+            return plan.clone();
+        }
+        let Some(c) = self.party.iter().find(|c| c.id == party_id) else {
+            return AttackPlan::default();
+        };
+        let details = c.details();
+        let lines: Vec<_> =
+            details.attacks.iter().filter(|a| a.save_dc.is_none()).take(MAX_OPTIONS).collect();
+        if lines.is_empty() {
+            return AttackPlan::default();
+        }
+        let attacks: Vec<FighterAttack> = lines
+            .iter()
+            .map(|a| {
+                let (dice, flat) = split_damage(&a.damage);
+                FighterAttack {
+                    name: a.name.clone(),
+                    bonus: a.to_hit,
+                    dice,
+                    flat,
+                    reach: a.range.clone(),
+                    ..FighterAttack::default()
+                }
+            })
+            .collect();
+        let notes: Vec<String> = lines.iter().map(|a| a.notes.clone()).collect();
+        let per_turn = companion_attacks_per_turn(c, &notes);
+        let all: Vec<u8> = (0..attacks.len()).filter_map(|i| u8::try_from(i).ok()).collect();
+        AttackPlan { attacks, slots: vec![all; per_turn], heads: 0, multi: String::new() }
+    }
+
+    fn roll_damage(&mut self, attack: &FighterAttack) -> (i64, i64) {
+        let mut base = i64::from(attack.flat);
+        let mut extra = 0i64;
+        for part in attack.dice.split('+').filter(|p| !p.is_empty()) {
+            let Some((count, sides)) = part.split_once('d') else { continue };
+            let count: u32 = count.trim().parse().unwrap_or(1);
+            let Ok(sides) = sides.trim().parse::<u32>() else { continue };
+            if sides == 0 {
+                continue;
+            }
+            for _ in 0..count {
+                base += i64::from(self.rng.roll_die(sides));
+                extra += i64::from(self.rng.roll_die(sides));
+            }
+        }
+        (base.max(0), (base + extra).max(0))
+    }
+
+    /// Члены отряда в бою — цели противника; противники — цели спутника и союзника.
+    fn targets_for(&self, side: Side) -> Vec<Target> {
+        let Some(combat) = self.combat.as_ref() else { return Vec::new() };
+        let mut out = Vec::new();
+        for f in &combat.fighters {
+            if f.status != FighterStatus::Active {
+                continue;
+            }
+            let enemy = match side {
+                Side::Foe => f.side != Side::Foe,
+                _ => f.side == Side::Foe,
+            };
+            if !enemy {
+                continue;
+            }
+            if f.party_id.is_empty() {
+                if let Some(ac) = f.ac {
+                    out.push(Target { name: f.name.clone(), ac, downed: false });
+                }
+            } else if let Some(c) = self.party.iter().find(|c| c.id == f.party_id) {
+                if c.is_dead() || c.kind == CharacterKind::Familiar {
+                    continue;
+                }
+                out.push(Target {
+                    name: c.name.clone(),
+                    ac: c.armor_class,
+                    downed: c.hit_points.current == 0,
+                });
+            }
+        }
+        out
+    }
+
+    /// Готовые атаки хода и блок «[ГОТОВЫЕ АТАКИ]» для мастера. В одном ходе мастера (повтор
+    /// запроса после сбоя) — те же броски. Вне боя — пусто.
+    pub fn prepare_attacks(&mut self) -> Vec<String> {
+        let ready = self.combat.as_ref().is_some_and(|c| !c.draft);
+        if !ready {
+            self.prepared = None;
+            return Vec::new();
+        }
+        let mut note = None;
+        if self.prepared.as_ref().is_none_or(|p| p.turn != self.master_turn) {
+            // Прошлый ход: кто недобрал атак без «ждёт» (№21) — замечание мастеру.
+            let (_, short) = self.prepared_missing();
+            if !short.is_empty() {
+                note = Some(format!(
+                    "прошлый ход: атаки использованы не все — {}; в этом ходу — все атаки бойца или [[Боец: ждёт]]",
+                    short.join(", ")
+                ));
+            }
+            let fighters: Vec<(String, Side, String, AttackPlan)> = self
+                .combat
+                .as_ref()
+                .map(|c| {
+                    c.fighters
+                        .iter()
+                        .filter(|f| f.status == FighterStatus::Active)
+                        .map(|f| (f.name.clone(), f.side, f.party_id.clone(), f.plan.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut prepared =
+                Prepared { turn: self.master_turn, fighters: Vec::new(), note: None };
+            for (name, side, party_id, plan) in fighters {
+                if !party_id.is_empty() {
+                    let Some(c) = self.party.iter().find(|c| c.id == party_id) else { continue };
+                    // Герой бросает сам; фамильяр, лежащий и мёртвый не атакуют.
+                    if c.kind != CharacterKind::Companion
+                        || c.hit_points.current == 0
+                        || c.is_dead()
+                    {
+                        continue;
+                    }
+                }
+                if self.fighter_incapacitated(&name) {
+                    continue;
+                }
+                let plan = self.fighter_plan(&party_id, &plan);
+                let mut slots = Vec::new();
+                for i in 0..plan.per_turn() {
+                    let d20 = [self.rng.roll_die(20), self.rng.roll_die(20)];
+                    let mut options = Vec::new();
+                    for attack in plan.options(i).into_iter().take(MAX_OPTIONS).cloned() {
+                        let (damage, crit_damage) = self.roll_damage(&attack);
+                        options.push(PreparedOption { attack, damage, crit_damage });
+                    }
+                    slots.push(PreparedSlot { d20, options, used: false });
+                }
+                prepared.fighters.push(PreparedFighter { name, side, slots, waited: false });
+            }
+            prepared.note = note;
+            self.prepared = Some(prepared);
+        }
+        self.prepared_lines()
+    }
+
+    fn prepared_lines(&self) -> Vec<String> {
+        let Some(p) = self.prepared.as_ref() else { return Vec::new() };
+        let mut out: Vec<String> = p.note.iter().cloned().collect();
+        for f in &p.fighters {
+            if f.slots.is_empty() {
+                out.push(format!("{} — атак полями нет: бросай пулом, как раньше", f.name));
+                continue;
+            }
+            let targets = self.targets_for(f.side);
+            let first = f.slots[0].options.first().map(|o| o.attack.short()).unwrap_or_default();
+            out.push(format!("{} — атак за ход: {} ({first}):", f.name, f.slots.len()));
+            for (i, slot) in f.slots.iter().enumerate() {
+                let nat = slot.d20[0];
+                let mut parts = Vec::new();
+                for o in &slot.options {
+                    let total = i64::from(nat) + i64::from(o.attack.bonus);
+                    let mut text = verdict(nat, total, &targets);
+                    if slot.options.len() > 1 {
+                        text = format!("{} {text}", o.attack.name);
+                    }
+                    let dmg = if nat == 20 { o.crit_damage } else { o.damage };
+                    if nat != 1 {
+                        text.push_str(&format!("; урон {dmg}"));
+                    }
+                    // Лежащий на 0 — с преимуществом: второй куб.
+                    for t in targets.iter().filter(|t| t.downed) {
+                        let adv = slot.d20[0].max(slot.d20[1]);
+                        let total = i64::from(adv) + i64::from(o.attack.bonus);
+                        let (hit, crit) = hits(adv, total, t.ac);
+                        text.push_str(&format!(
+                            "; по лежащему {} (преимущество) — {total}: {}",
+                            t.name,
+                            match (hit, crit) {
+                                (true, true) => "крит, два провала спасброска",
+                                (true, false) => "попадание, провал спасброска",
+                                _ => "промах",
+                            }
+                        ));
+                    }
+                    parts.push(text);
+                }
+                out.push(format!("  а{} — {}", i + 1, parts.join(" | или ")));
+            }
+        }
+        out
+    }
+
+    /// Метка готовой атаки из рассказа: «Тролль 1: а1 → Гюнтер | помеха», «Ветеран: а2 Арбалет
+    /// → Никис», «Гидра: ждёт». `None` — это не метка готовой атаки (выражение пула); `Err` —
+    /// отказ (строка мастеру).
+    pub fn resolve_prepared(&mut self, inner: &str) -> Option<Result<PreparedHit, String>> {
+        self.prepared.as_ref()?;
+        let (head, mods) = match inner.split_once('|') {
+            Some((h, m)) => (h.trim(), fold(m)),
+            None => (inner.trim(), String::new()),
+        };
+        let (actor_text, rest) = head.split_once(':')?;
+        let rest = rest.trim();
+        let combat = self.combat.as_ref()?;
+        let actor = combat
+            .find(actor_text)
+            .map(|i| combat.fighters[i].name.clone())
+            .unwrap_or_else(|| actor_text.trim().to_string());
+        let pi =
+            self.prepared.as_ref()?.fighters.iter().position(|f| fold(&f.name) == fold(&actor));
+        let lower = fold(rest);
+        if lower.starts_with("жд") || lower.starts_with("пропуск") {
+            let pi = pi?;
+            if let Some(p) = self.prepared.as_mut() {
+                p.fighters[pi].waited = true;
+            }
+            return Some(Ok(PreparedHit {
+                text: String::new(),
+                line: format!("{actor} ждёт — атак в этот ход нет"),
+                actor,
+                d20: None,
+                total: 0,
+            }));
+        }
+        let slot_no: String = {
+            let mut chars = lower.chars();
+            match chars.next() {
+                Some('а' | 'a') => chars.take_while(char::is_ascii_digit).collect(),
+                _ => return None,
+            }
+        };
+        let Ok(slot_no) = slot_no.parse::<usize>() else { return None };
+        let Some(pi) = pi else {
+            return Some(Err(format!("у «{actor}» нет готовых атак в этом ходу — бросай пулом")));
+        };
+        let (option_text, target_text) = match rest
+            .split_once('→')
+            .or_else(|| rest.split_once("->"))
+        {
+            Some((a, t)) => (a.trim().to_string(), t.trim().to_string()),
+            None => return Some(Err(format!("в метке нет цели: [[{actor}: а{slot_no} → цель]]"))),
+        };
+        let fighter = &self.prepared.as_ref()?.fighters[pi];
+        let Some(slot) = fighter.slots.get(slot_no.saturating_sub(1)) else {
+            return Some(Err(format!(
+                "у «{actor}» нет атаки а{slot_no} (атак за ход: {})",
+                fighter.slots.len()
+            )));
+        };
+        if slot.used {
+            return Some(Err(format!("атака а{slot_no} у «{actor}» уже использована в этом ходу")));
+        }
+        // Вариант атаки — по названию после номера («а1 Арбалет»), иначе первый.
+        let option_name = fold(
+            option_text
+                .trim_start_matches(['а', 'a', 'А', 'A'])
+                .trim_start_matches(|c: char| c.is_ascii_digit()),
+        );
+        let option_key: String = option_name.chars().take(4).collect();
+        let option = slot
+            .options
+            .iter()
+            .find(|o| !option_key.is_empty() && fold(&o.attack.name).starts_with(&option_key))
+            .or_else(|| slot.options.first())
+            .cloned();
+        let Some(option) = option else {
+            return Some(Err(format!("у «{actor}» нет атаки на месте а{slot_no}")));
+        };
+        let d20 = slot.d20;
+        let side = fighter.side;
+        let key = fold(target_text.trim_matches(|c: char| !c.is_alphanumeric()));
+        let target = self.targets_for(side).into_iter().find(|t| same_name(&t.name, &key));
+        let Some(target) = target else {
+            return Some(Err(format!(
+                "цель «{target_text}» не в бою или не противник для «{actor}»"
+            )));
+        };
+        // Условия, которых движок не знает: помеха, преимущество, укрытие.
+        let mut cover = 0;
+        if let Some(pos) = mods.find("укрыт") {
+            let digits: String = mods[pos..].chars().filter(char::is_ascii_digit).take(1).collect();
+            cover = digits.parse::<i32>().unwrap_or(2);
+        }
+        let disadvantage = mods.contains("помех");
+        let advantage = mods.contains("преимущ") || target.downed;
+        let (nat, mode) = match (advantage, disadvantage) {
+            (true, false) => {
+                (d20[0].max(d20[1]), format!(" [преимущество: {} и {}]", d20[0], d20[1]))
+            }
+            (false, true) => (d20[0].min(d20[1]), format!(" [помеха: {} и {}]", d20[0], d20[1])),
+            _ => (d20[0], String::new()),
+        };
+        let total = i64::from(nat) + i64::from(option.attack.bonus);
+        let (hit, crit) = hits(nat, total, target.ac + cover);
+        let ac_text = if cover > 0 {
+            format!("{} + {cover} укрытие", target.ac)
+        } else {
+            target.ac.to_string()
+        };
+        let outcome = match (hit, crit) {
+            (true, true) => "критическое попадание",
+            (true, false) => "попадание",
+            _ => "промах",
+        };
+        let line = format!(
+            "{actor} — атака: {actor} → {}: {} {:+} → [{nat}] = {total}{mode} — {outcome} (КД {ac_text})",
+            target.name, option.attack.name, option.attack.bonus
+        );
+        self.note_combat_roll(
+            crate::combat::CombatRollKind::Attack,
+            &actor,
+            &target.name,
+            total,
+            &line,
+        );
+        self.note_attack_outcome(&actor, &target.name, hit, &line);
+        self.note_master_roll(&line);
+        if let Some(p) = self.prepared.as_mut() {
+            p.fighters[pi].slots[slot_no - 1].used = true;
+        }
+        let mut text = format!("{actor} → {} — {total} ({outcome})", target.name);
+        if hit {
+            let damage = if crit { option.crit_damage } else { option.damage };
+            text.push_str(&self.apply_prepared_damage(
+                &actor,
+                &target,
+                damage,
+                crit,
+                &option.attack,
+            ));
+        }
+        Some(Ok(PreparedHit { text, line, actor, d20: Some(nat), total }))
+    }
+
+    /// Урон готовой атаки по цели: противнику — в счёт боя, члену отряда — в лист (лежащему —
+    /// провал спасброска, крит — два).
+    fn apply_prepared_damage(
+        &mut self,
+        actor: &str,
+        target: &Target,
+        damage: i64,
+        crit: bool,
+        attack: &FighterAttack,
+    ) -> String {
+        let amount = u32::try_from(damage.max(0)).unwrap_or(0);
+        let line = format!("{actor} — урон → {}: {} = {damage}", target.name, attack.name);
+        let member =
+            self.party.iter().find(|c| c.name == target.name).map(|c| (c.id.clone(), c.kind));
+        let Some((id, kind)) = member else {
+            let report = self.note_combat_roll(
+                crate::combat::CombatRollKind::Damage,
+                actor,
+                &target.name,
+                damage,
+                &line,
+            );
+            self.note_master_roll(&line);
+            return match report {
+                Some(r) if r.contains("0 хитов") => {
+                    format!(", урон {damage} — {} падает", target.name)
+                }
+                _ => format!(", урон {damage}"),
+            };
+        };
+        self.note_master_roll(&line);
+        if target.downed {
+            let _ = self.change_hp(&id, HpChange::Damage(1));
+            if crit {
+                let _ = self.death_failure(&id);
+            }
+            let dead = self.party.iter().find(|c| c.id == id).is_some_and(|c| c.is_dead());
+            let fails = if crit {
+                "два провала спасброска (крит)"
+            } else {
+                "провал спасброска от смерти"
+            };
+            return format!(
+                " — {} лежит на 0 хитов: {fails}{}",
+                target.name,
+                if dead { ", мёртв" } else { "" }
+            );
+        }
+        let before =
+            self.party.iter().find(|c| c.id == id).map(|c| c.hit_points.current).unwrap_or(0);
+        let _ = self.change_hp(&id, HpChange::Damage(amount));
+        self.note_pool_damage(&id, amount);
+        let after =
+            self.party.iter().find(|c| c.id == id).map(|c| c.hit_points.current).unwrap_or(0);
+        let mut text = format!(", урон {damage}");
+        if before > 0 && after == 0 {
+            text.push_str(&format!(" — {} падает без сознания (0 хитов)", target.name));
+            if kind == CharacterKind::Player {
+                self.set_expected_roll(Some(ExpectedRoll {
+                    what: "спасбросок от смерти".into(),
+                    ..Default::default()
+                }));
+            }
+        }
+        text
+    }
+
+    /// После хода: кто из бойцов с готовыми атаками не сходил вовсе (ни метки, ни «ждёт») и кто
+    /// использовал меньше атак, чем есть. Только бойцы, ещё стоящие на ногах.
+    pub fn prepared_missing(&self) -> (Vec<String>, Vec<String>) {
+        let Some(p) = self.prepared.as_ref() else { return (Vec::new(), Vec::new()) };
+        let active = |name: &str| {
+            self.combat.as_ref().is_some_and(|c| {
+                c.find(name).is_some_and(|i| c.fighters[i].status == FighterStatus::Active)
+            })
+        };
+        let mut silent = Vec::new();
+        let mut short = Vec::new();
+        for f in p.fighters.iter().filter(|f| !f.waited && !f.slots.is_empty() && active(&f.name)) {
+            let used = f.slots.iter().filter(|s| s.used).count();
+            if used == 0 {
+                silent.push(f.name.clone());
+            } else if used < f.slots.len() {
+                short.push(format!("{}: {used} из {}", f.name, f.slots.len()));
+            }
+        }
+        (silent, short)
+    }
+
+    /// Повтор хода (решение владельца 10.12.2026): ход дошёл до героя или бойцы уже действовали,
+    /// а у бойца с готовыми атаками нет ни метки, ни «ждёт». Строка для заявки повтора; `None` —
+    /// повтор не нужен (ход оборвался на броске героя, все сходили).
+    pub fn prepared_reask(&self, text: &str) -> Option<String> {
+        let (silent, _) = self.prepared_missing();
+        if silent.is_empty() {
+            return None;
+        }
+        let lower = fold(text);
+        let hero_turn =
+            ["ваш ход", "ваш черед", "ваша очередь", "что делаете", "что будете делать"]
+                .iter()
+                .any(|w| lower.contains(w));
+        // Мастер ждёт броска героя (урон, атака) — ход ещё не прошёл по кругу.
+        let waits_hero =
+            self.expected_roll.as_ref().is_some_and(|e| !fold(&e.what).contains("смерт"));
+        if waits_hero || !(hero_turn || self.prepared_used()) {
+            return None;
+        }
+        Some(format!(
+            "[ДВИЖОК: в прошлом варианте хода не сходили: {} — их атаки уже брошены в «[ГОТОВЫЕ \
+АТАКИ]». Перепиши ход: каждый боец, чья очередь прошла, — метка [[Боец: аN → цель]] с исходом ровно \
+как в строке или [[Боец: ждёт]], если он не атакует.]",
+            silent.join(", ")
+        ))
+    }
+
+    /// У бойца есть готовые атаки в этом ходу: атака пулом ему не нужна.
+    pub fn has_prepared(&self, actor: &str) -> bool {
+        let key = fold(actor);
+        self.prepared.as_ref().is_some_and(|p| {
+            p.fighters.iter().any(|f| !f.slots.is_empty() && same_name(&f.name, &key))
+        })
+    }
+
+    /// Готовые атаки этого хода использованы хоть раз (ход дошёл до действий бойцов).
+    pub fn prepared_used(&self) -> bool {
+        self.prepared
+            .as_ref()
+            .is_some_and(|p| p.fighters.iter().any(|f| f.waited || f.slots.iter().any(|s| s.used)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::combat::NewFighter;
+    use crate::rng::Xoshiro256;
+
+    fn session() -> Session {
+        Session::demo(Xoshiro256::from_seed(5))
+    }
+
+    fn troll() -> NewFighter {
+        NewFighter {
+            name: "Тролль".into(),
+            side: Side::Foe,
+            ac: Some(15),
+            hp_max: Some(94),
+            plan: AttackPlan {
+                attacks: vec![FighterAttack {
+                    name: "Рывок".into(),
+                    kind: "ближняя".into(),
+                    bonus: 7,
+                    dice: "2d6".into(),
+                    flat: 4,
+                    reach: "досягаемость 10 фт".into(),
+                    ..FighterAttack::default()
+                }],
+                slots: vec![vec![0], vec![0], vec![0]],
+                heads: 0,
+                multi: String::new(),
+            },
+            ..NewFighter::default()
+        }
+    }
+
+    #[test]
+    fn damage_text_splits_into_dice_and_flat() {
+        assert_eq!(split_damage("1d8+5 дробящий"), ("1d8".into(), 5));
+        assert_eq!(split_damage("2d6 + 1d4 + 3 рубящий"), ("2d6+1d4".into(), 3));
+        assert_eq!(split_damage("1к10-1"), ("1d10".into(), -1));
+    }
+
+    #[test]
+    fn troll_gets_three_prepared_attacks_and_a_tag_applies_hit_and_damage() {
+        let mut s = session();
+        s.start_combat(vec![troll()], false, &[]).unwrap();
+        let lines = s.prepare_attacks().join("\n");
+        assert!(lines.contains("Тролль — атак за ход: 3 (Рывок +7 (2d6+4)"), "{lines}");
+        assert!(lines.contains("  а3 — "), "{lines}");
+        // Повтор запроса в том же ходу — те же броски.
+        assert_eq!(s.prepare_attacks().join("\n"), lines);
+        let hero = s.party().iter().find(|c| c.kind == CharacterKind::Player).unwrap().clone();
+        let before = hero.hit_points.current + hero.hit_points.temporary;
+        let hit = s.resolve_prepared("Тролль: а1 → Никис").unwrap().unwrap();
+        assert!(hit.text.starts_with(&format!("Тролль → {} — ", hero.name)), "{}", hit.text);
+        let after = s.character(&hero.id).unwrap();
+        if hit.text.contains("попадание") {
+            assert!(hit.text.contains(", урон "), "{}", hit.text);
+            assert!(after.hit_points.current + after.hit_points.temporary < before);
+        } else {
+            assert_eq!(after.hit_points.current + after.hit_points.temporary, before);
+        }
+        // Второй раз то же место — отказ; не метка — None.
+        assert!(s.resolve_prepared("Тролль: а1 → Никис").unwrap().is_err());
+        assert!(s.resolve_prepared("1d20+5 | атака: Тролль → Никис").is_none());
+        // Использована одна атака из трёх.
+        // Корвус (спутник в сцене) ещё не сходил, тролль — одна атака из трёх.
+        let corvus = s.party().iter().find(|c| c.id == "npc.corvus").unwrap().name.clone();
+        assert_eq!(s.prepared_missing(), (vec![corvus], vec!["Тролль: 1 из 3".to_string()]));
+        assert!(s.prepared_used());
+        assert!(s.has_prepared("Тролль") && !s.has_prepared("Гидра"));
+    }
+
+    #[test]
+    fn silent_fighter_and_waiting_fighter() {
+        let mut s = session();
+        s.start_combat(
+            vec![troll(), NewFighter { name: "Тролль 2".into(), ..troll() }],
+            false,
+            &[],
+        )
+        .unwrap();
+        s.prepare_attacks();
+        let corvus = s.party().iter().find(|c| c.id == "npc.corvus").unwrap().name.clone();
+        assert_eq!(
+            s.prepared_missing().0,
+            vec![corvus.clone(), "Тролль".into(), "Тролль 2".into()]
+        );
+        assert!(s.prepared_reask("Тролль рычит. Никис, ваш ход.").unwrap().contains("Тролль 2"));
+        assert!(s.prepared_reask("Бросьте урон.").is_none());
+        assert!(s.resolve_prepared("Тролль 2: ждёт").unwrap().is_ok());
+        assert!(s.resolve_prepared("Корвус: а1 → Тролль 2").unwrap().is_ok());
+        assert_eq!(s.prepared_missing().0, vec!["Тролль".to_string()]);
+    }
+
+    #[test]
+    fn natural_twenty_is_a_crit_with_doubled_dice_against_the_downed() {
+        let mut s = session();
+        let mate =
+            s.party().iter().find(|c| c.kind == CharacterKind::Companion).unwrap().id.clone();
+        let place = s.scene().location.clone();
+        s.character_mut(&mate).unwrap().location = place;
+        s.start_combat(vec![troll()], false, &[]).unwrap();
+        // Ход за ходом, пока у тролля не выпадет натуральная 20 на первом месте.
+        let mut found = false;
+        for _ in 0..400 {
+            s.commit_master_turn(s.checkpoint(), Vec::new());
+            s.prepare_attacks();
+            let p = s.prepared.as_ref().unwrap();
+            let slot = &p.fighters.iter().find(|f| f.name == "Тролль").unwrap().slots[0];
+            if slot.d20[0] == 20 {
+                assert!(slot.options[0].crit_damage >= slot.options[0].damage);
+                found = true;
+                break;
+            }
+        }
+        assert!(found, "натуральной 20 нет");
+        let lines = s.prepared_lines().join("\n");
+        assert!(lines.contains("а1 — натуральная 20 — крит по любому"), "{lines}");
+        let name = s.character(&mate).unwrap().name.clone();
+        let hit = s.resolve_prepared(&format!("Тролль: а1 → {name}")).unwrap().unwrap();
+        assert!(hit.text.contains("(критическое попадание)"), "{}", hit.text);
+    }
+}

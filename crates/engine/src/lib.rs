@@ -36,6 +36,7 @@ pub mod knowledge;
 pub mod master_ops;
 pub mod multiclass;
 pub mod notation;
+pub mod prepared;
 pub mod profile;
 pub mod recruit;
 pub mod resource;

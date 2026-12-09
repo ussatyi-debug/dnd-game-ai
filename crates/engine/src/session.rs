@@ -444,6 +444,8 @@ pub struct Session {
     /// В этом ходу мастера в бою действовал кто-то кроме героя — прошёл раунд для срока
     /// «Возрождения» (0.11.3). В сохранение не идёт.
     pub(crate) turn_others_acted: bool,
+    /// Готовые атаки бойцов этого хода мастера (пак 0.12.0, H2). В сохранение не идут.
+    pub(crate) prepared: Option<crate::prepared::Prepared>,
     /// Начало последнего длительного отдыха в минутах игры (день × сутки + время), 0.11.2.
     pub(crate) last_long_rest: Option<i64>,
     /// Урон членам отряда по броскам пула, записанный движком в этом ходу: (ход, id, урон) —
@@ -628,6 +630,7 @@ impl Session {
             hero_last_attack: None,
             hero_series: None,
             turn_others_acted: false,
+            prepared: None,
             last_long_rest: None,
             pool_damage: Vec::new(),
             rest_xp: None,

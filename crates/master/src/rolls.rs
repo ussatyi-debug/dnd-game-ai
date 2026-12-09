@@ -1078,6 +1078,34 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
         out.push_str(&rest[..start]);
         let raw = rest[start + 2..start + 2 + len].trim();
         rest = &rest[start + 2 + len + 2..];
+        // Метка готовой атаки (пак 0.12.0, H2): «Тролль 1: а1 → Гюнтер» — исход, урон и крит
+        // движок бросил до рассказа.
+        match session.resolve_prepared(raw) {
+            Some(Ok(hit)) => {
+                out.push_str(&hit.text);
+                if let Some(d20) = hit.d20 {
+                    rolls.push(MasterRoll {
+                        who: hit.actor.clone(),
+                        what: "готовая атака".into(),
+                        expression: "1d20".into(),
+                        dice: vec![d20],
+                        total: hit.total,
+                        target: None,
+                        outcome: None,
+                        hidden: false,
+                        line: hit.line,
+                        d20: Some(d20),
+                    });
+                }
+                continue;
+            }
+            Some(Err(reason)) => {
+                session.log(format!("Отказ (готовая атака): {reason}"));
+                refused.push(reason);
+                continue;
+            }
+            None => {}
+        }
         // «| подпись» — чей бросок и зачем: «атака: Арбалетчик → Оттокар», «инициатива: Вор».
         let (inner, mut label) = match raw.split_once('|') {
             Some((e, l)) => (e.trim(), Some(l.trim()).filter(|l| !l.is_empty())),
@@ -1118,6 +1146,19 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
             continue;
         }
         let parsed = label.map(parse_label);
+        // Атака бойца с готовыми атаками — только меткой (пак 0.12.0): пул дал бы второй исход.
+        if let Some(actor) = parsed
+            .as_ref()
+            .filter(|l| l.kind == CombatRollKind::Attack && session.has_prepared(&l.actor))
+            .map(|l| l.actor.clone())
+        {
+            let reason = format!(
+                "у «{actor}» атаки уже брошены в «[ГОТОВЫЕ АТАКИ]» — метка [[{actor}: а1 → цель]], не пул"
+            );
+            session.log(format!("Отказ (бросок мастера): {reason}"));
+            refused.push(reason);
+            continue;
+        }
         if label.is_none()
             && asks_player
             && !hidden

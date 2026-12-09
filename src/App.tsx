@@ -25,6 +25,7 @@ import {
   aiUpdate,
   masterHistoryText,
   masterNarration,
+  preparedReask,
   syncChatArchive,
   masterUpdateApply,
   masterUpdateRequest,
@@ -372,6 +373,19 @@ export default function App() {
   const bareRetried = useRef(-1);
   const retryRef = useRef<(note?: string) => void>(() => undefined);
   /** Ответ мастера с голыми строками бросков — запомнить, повтор после конца хода. */
+  /** Бойцы с готовыми атаками не сходили, а ход дошёл до героя (пак 0.12.0) — переспросить ход один
+   *  раз (решение владельца 10.12.2026). Повтор из-за голых строк в том же ходу важнее. */
+  const noteSilentFighters = (playerId: number, raw: string) => {
+    if (bareRetried.current === playerId) return;
+    preparedReask(raw)
+      .then((note) => {
+        if (!note || bareRetried.current === playerId) return;
+        bareRetried.current = playerId;
+        devLog.add("warning", note);
+        setTimeout(() => retryRef.current(note), 0);
+      })
+      .catch(() => undefined);
+  };
   const noteBareRolls = (playerId: number, raw: string) => {
     const lines = bareRollLines(raw);
     if (lines.length === 0 || bareRetried.current === playerId) return;
@@ -801,6 +815,7 @@ export default function App() {
         logPlayerRoll();
         recordTurn(message.id, { ...reply, model: `${reply.model} · ${size}` });
         noteBareRolls(playerMessage.id, reply.raw[0] ?? "");
+        noteSilentFighters(playerMessage.id, reply.raw[0] ?? "");
         // Экономия: мастер пометил ход как разговор без изменений — второй запрос не нужен.
         if (!reply.pending_update || (reply.no_changes && skipEmptyUpdate())) {
           if (reply.no_changes) devLog.add("engine", "Ход без изменений — второй шаг пропущен");
@@ -1028,6 +1043,7 @@ export default function App() {
           logPlayerRoll();
           recordTurn(reply.id, { ...turn, rolls: rolled, raw, model: `${tierName} · ${size}` });
           noteBareRolls(playerMessage.id, raw[0] ?? "");
+          noteSilentFighters(playerMessage.id, raw[0] ?? "");
           afterMasterTurn();
           return;
         }
@@ -1182,7 +1198,12 @@ export default function App() {
     undoMasterTurn()
       .then(async (actions) => {
         if (note) {
-          addMessage("engine", "Мастер записал броски без кубов — ход переспрошен, чтобы рассказ сошёлся с движком");
+          addMessage(
+            "engine",
+            note.includes("не сходили")
+              ? "Мастер пропустил ходы бойцов — ход переспрошен, чтобы рассказ сошёлся с движком"
+              : "Мастер записал броски без кубов — ход переспрошен, чтобы рассказ сошёлся с движком",
+          );
         } else if (actions.length > 0) {
           addMessage("engine", `Отменены действия мастера (${actions.length}) — спрашиваю заново`);
         }
