@@ -93,6 +93,7 @@ import {
 } from "./lib/engine";
 import { kbFreshCount } from "./lib/kbState";
 import { alignmentTone, startPlaces } from "./data/kb/startPlaces";
+import { pickRecruiter, placesByAlignment, recruiterLine } from "./data/kb/recruiters";
 import {
   CLAUDE_TIERS,
   claudeMasterReply,
@@ -1400,12 +1401,13 @@ export default function App() {
     if (errors.length > 0) throw new Error(`Движок не принял лист: ${errors.join("; ")}`);
     const tier = TIERS.find((t) => t.id === draft.tier);
     const day = tier?.days ? tier.days[0] + Math.floor(Math.random() * (tier.days[1] - tier.days[0] + 1)) : CURRENT_DAY;
-    // Место начала: выбор по предыстории (шаг «Личность») или случайное из подходящих.
-    const byBackground = startPlaces(draft.backgroundId);
+    // Место начала: выбор по предыстории (шаг «Личность») или случайное из подходящих —
+    // с 0.11.3 из двух лучших под мировоззрение (где есть свой вербовщик).
+    const byBackground = placesByAlignment(startPlaces(draft.backgroundId), spec.alignment, day);
     const chosenId = draft.picks["start.place"]?.[0];
     const start =
       byBackground.find((p) => p.id === chosenId) ??
-      (byBackground.length ? byBackground[Math.floor(Math.random() * byBackground.length)] : null);
+      (byBackground.length ? byBackground[Math.floor(Math.random() * Math.min(2, byBackground.length))] : null);
     const places = worldLocations();
     const location = start?.location ?? places[Math.floor(Math.random() * places.length)]?.title ?? "Тракт";
     const spot = start ? `${start.spot}, ${location}` : location;
@@ -1415,6 +1417,8 @@ export default function App() {
     const summary = specSummary(spec);
     // Начало кампании: спокойное (погружение, решение владельца 08.12.2026) или сразу в дело.
     const calm = gamePrefs().calmOpening;
+    // Кто выходит на героя с делом — по мировоззрению (0.11.3).
+    const recruiter = pickRecruiter(spec.alignment, location, day);
     applyCampaign(id);
     await startCampaign(
       { id, title, heroes: [spec] },
@@ -1425,6 +1429,7 @@ export default function App() {
         situation:
           `Начало новой кампании. ${spec.name} (${summary}, предыстория «${spec.background}», мировоззрение «${spec.alignment || "не указано"}») — ${spot}. ` +
           `Тон начальных целей по мировоззрению: ${alignmentTone(spec.alignment)}. ` +
+          recruiterLine(recruiter, calm) +
           (calm ? CALM_OPENING : HOT_OPENING),
         mood: "calm",
       },

@@ -189,6 +189,39 @@ impl Character {
         self.abilities.modifier(Ability::Dexterity)
     }
 
+    /// Порог критического попадания атакой героя (0.11.3): оружие и безоружный удар — по
+    /// умениям Чемпиона (19, с 15 уровня 18); заклинания — по строке листа «Крит заклинаниями
+    /// 19–20» (Великий Окуляр Никиса). Возвращает порог и источник (`None` — обычные 20).
+    pub fn crit_threshold(&self, spell: bool) -> (i64, Option<String>) {
+        let named = |name: &str| self.profile.features.iter().any(|f| f.name.trim() == name);
+        if !spell {
+            for (name, at) in
+                [("Превосходный критический удар", 18), ("Улучшенный критический удар", 19)]
+            {
+                if named(name) {
+                    return (at, Some(name.to_string()));
+                }
+            }
+            return (20, None);
+        }
+        let texts = self
+            .profile
+            .notes
+            .iter()
+            .map(String::as_str)
+            .chain(self.profile.features.iter().map(|f| f.text.as_str()));
+        for text in texts {
+            if let Some(at) = text.find("Крит заклинаниями 19") {
+                let source = text[at..]
+                    .split_once('(')
+                    .and_then(|(_, rest)| rest.split_once(')'))
+                    .map_or_else(|| "крит заклинаниями 19–20".to_string(), |(s, _)| s.to_string());
+                return (19, Some(source));
+            }
+        }
+        (20, None)
+    }
+
     /// Штраф истощения к тестам d20 по правилам 2024 года: 2 × уровень (0.11.2).
     pub fn exhaustion_penalty(&self) -> i32 {
         2 * i32::from(self.profile.exhaustion)

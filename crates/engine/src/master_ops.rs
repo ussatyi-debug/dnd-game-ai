@@ -941,6 +941,18 @@ impl Session {
         if let Some(time) = change.time.take() {
             change.time = Some(self.scene_time_of(&time, change.day)?);
         }
+        // Место — только название (0.11.3, Haiku: «Третий пирс: лодка Йоста у свай, люк у воды
+        // за пакгаузом, наблюдатель на крыше…»): после «:» — одно уточнение до запятой,
+        // остальное — в «ситуацию» сцены, если её не прислали.
+        if let Some(raw) = change.location.take() {
+            let (place, tail) = place_and_tail(&raw);
+            if let Some(tail) = tail {
+                if change.situation.is_none() {
+                    change.situation = Some(tail);
+                }
+            }
+            change.location = Some(place);
+        }
         let moved = change.location.is_some() || change.day.is_some();
         let (day_before, time_before, place_before) =
             (self.scene.day, self.scene.time.clone(), self.scene.location.clone());
@@ -1177,6 +1189,17 @@ impl Session {
             .collect();
         (lines, result.xp)
     }
+}
+
+/// «Место: уточнение, пересказ…» → («Место: уточнение», «пересказ…»). Без «:» место не режется
+/// («Вейденбург, Нижняя Гавань» — тоже название).
+fn place_and_tail(raw: &str) -> (String, Option<String>) {
+    let raw = raw.trim();
+    let Some((head, rest)) = raw.split_once(':') else { return (raw.to_string(), None) };
+    let Some((inner, tail)) = rest.split_once(',') else { return (raw.to_string(), None) };
+    let tail = tail.trim().trim_end_matches('.').trim();
+    let place = format!("{}: {}", head.trim(), inner.trim());
+    (place, (!tail.is_empty()).then(|| tail.to_string()))
 }
 
 /// «12» или «12 − 4 (истощение) = 8».
@@ -1552,6 +1575,27 @@ mod tests {
         let (lines, _) = s.master_rest(RestKind::Long);
         assert!(lines.iter().any(|l| l.contains("Везунчик")));
         assert!(s.engine_log().last().unwrap().starts_with("Длительный отдых"));
+    }
+
+    #[test]
+    fn scene_place_is_only_a_name() {
+        let mut s = session();
+        let change = SceneChange {
+            location: Some(
+                "Третий пирс: лодка Йоста у свай, люк у воды за пакгаузом, наблюдатель на крыше"
+                    .into(),
+            ),
+            ..SceneChange::default()
+        };
+        s.change_scene(change).unwrap();
+        assert_eq!(s.scene().location, "Третий пирс: лодка Йоста у свай");
+        assert_eq!(s.scene().situation, "люк у воды за пакгаузом, наблюдатель на крыше");
+        let plain = SceneChange {
+            location: Some("Вейденбург, Нижняя Гавань".into()),
+            ..SceneChange::default()
+        };
+        s.change_scene(plain).unwrap();
+        assert_eq!(s.scene().location, "Вейденбург, Нижняя Гавань");
     }
 
     #[test]

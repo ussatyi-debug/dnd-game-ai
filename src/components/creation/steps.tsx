@@ -22,6 +22,7 @@ import { randomTags } from "../../data/rules/appearance.ts";
 import { portraitUrl } from "../../data/rules/portraits.ts";
 import { SPECIES } from "../../data/rules/species.ts";
 import { startPlaces } from "../../data/kb/startPlaces.ts";
+import { placesByAlignment } from "../../data/kb/recruiters.ts";
 import type { AbilityId } from "../../data/rules/types";
 import { levelLabel, SPELL_BY_ID, type SpellData } from "../../data/spells/index.ts";
 import {
@@ -899,12 +900,13 @@ export function StepDetails({ draft, update, companion }: StepProps & { companio
   const portrait = r.species ? portraitUrl(portraitKey(r.species.id, draft.gender)) : null;
   const eq = useMemo(() => equipment(draft), [draft]);
   // Спутник уже рядом с героем — места начала у него нет (0.11.2).
-  const places = companion ? [] : startPlaces(draft.backgroundId);
+  // Места под мировоззрение: где есть свой вербовщик — выше (0.11.3).
+  const places = companion ? [] : placesByAlignment(startPlaces(draft.backgroundId), draft.alignment, 0);
   const chosenPlace = pick(draft, "start.place")[0] ?? "";
   return (
     <div className="space-y-4">
       {places.length > 0 && (
-        <Section title="Место начала" hint="по предыстории; мастер начнёт игру здесь">
+        <Section title="Место начала" hint="по предыстории; выше — где на героя скорее выйдут по его мировоззрению">
           <div className="grid gap-2 sm:grid-cols-2">
             {[...places, { id: "", location: "Случайное место", spot: "мастер выберет сам" }].map((p) => (
               <PickCard

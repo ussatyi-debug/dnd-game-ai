@@ -457,12 +457,20 @@ impl Session {
                     let natural = roll.natural();
                     let (hit, ac) = self.attack_hits(t, total, natural)?;
                     let outcome = if hit { "попадание" } else { "промах" };
-                    // Крит — только натуральная 20 (0.11.2, Haiku счёл итог 20 при кубе 14
-                    // критом и попросил 2d8).
-                    let crit = natural == Some(20);
+                    // Крит — по кубу, не по итогу (0.11.2, Haiku счёл итог 20 при кубе 14
+                    // критом); порог — из листа: Чемпион 19/18, Великий Окуляр — заклинания
+                    // на 19 (0.11.3). Автопопадание — только натуральная 20.
+                    let (threshold, source) = self.hero_crit_threshold(&hero_id, &roll.label);
+                    let crit = natural.is_some_and(|n| {
+                        n == 20 || (hit && i64::from(n) >= threshold)
+                    });
                     self.hero_last_attack = Some((self.master_turn, crit));
                     let die = match natural {
                         Some(20) => " (натуральная 20 — крит: кубы урона вдвое)".to_string(),
+                        Some(n) if crit => format!(
+                            " (на кубе {n} — крит ({}): кубы урона вдвое)",
+                            source.unwrap_or_default()
+                        ),
                         Some(n) if hit => format!(" (на кубе {n} — не крит)"),
                         _ => String::new(),
                     };
@@ -762,6 +770,18 @@ impl Session {
 
     /// Последняя атака героя (этот или прошлый ход мастера) была не критом: удвоенные кубы урона
     /// мастер просит зря.
+    /// Порог крита для атаки героя: заклинание (название атаки — заклинание каталога) или
+    /// оружие и безоружный удар.
+    fn hero_crit_threshold(&self, hero_id: &str, label: &str) -> (i64, Option<String>) {
+        let Ok(c) = self.character(hero_id) else { return (20, None) };
+        let name = label.split_once(':').map_or(label, |(_, rest)| rest);
+        let name = fold(name.split('→').next().unwrap_or(name).trim());
+        let spell = !name.is_empty()
+            && crate::spells::all_spells().iter().any(|s| fold(s.name) == name)
+            && !c.profile.attacks.iter().any(|a| fold(&a.name) == name);
+        c.crit_threshold(spell)
+    }
+
     pub fn hero_attack_not_crit(&self) -> bool {
         self.hero_last_attack.is_some_and(|(turn, crit)| !crit && turn + 1 >= self.master_turn)
     }
@@ -1814,6 +1834,55 @@ mod tests {
         assert!(dup.contains("уже записан"), "{dup}");
         let c = s.combat().unwrap();
         assert_eq!(c.fighters[c.find("Арбалетчик").unwrap()].damage, 6);
+    }
+
+    #[test]
+    fn champion_and_ocular_crit_below_twenty() {
+        let mut s = session();
+        let id = s.party().iter().find(|c| c.kind == CharacterKind::Player).unwrap().id.clone();
+        s.start_combat(vec![foe("Арбалетчик", 32)], false, &[]).unwrap();
+        // Без умений 19 — не крит.
+        hero_roll(&mut s, "атака: Кинжал", true, 19, 5);
+        assert!(s.apply_hero_roll().unwrap().contains("на кубе 19 — не крит"));
+        let feature = |name: &str| crate::profile::Feature {
+            name: name.into(),
+            source: "Воин 3".into(),
+            text: String::new(),
+            resource_id: None,
+        };
+        s.character_mut(&id).unwrap().profile.features.push(feature("Улучшенный критический удар"));
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        hero_roll(&mut s, "атака: Кинжал", true, 19, 5);
+        let note = s.apply_hero_roll().unwrap();
+        assert!(note.contains("на кубе 19 — крит (Улучшенный критический удар)"), "{note}");
+        assert!(!s.hero_attack_not_crit());
+        // 18 — ещё не крит; с «Превосходным» — крит. Промах на 18 — не крит.
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        hero_roll(&mut s, "атака: Кинжал", true, 18, 5);
+        assert!(s.apply_hero_roll().unwrap().contains("на кубе 18 — не крит"));
+        s.character_mut(&id)
+            .unwrap()
+            .profile
+            .features
+            .push(feature("Превосходный критический удар"));
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        hero_roll(&mut s, "атака: Кинжал", true, 18, 5);
+        assert!(s.apply_hero_roll().unwrap().contains("крит (Превосходный критический удар)"));
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        hero_roll(&mut s, "атака: Кинжал", true, 18, -20);
+        assert!(s.apply_hero_roll().unwrap().contains("промах"));
+        assert!(s.hero_attack_not_crit());
+        // Великий Окуляр: заклинание на 19 — крит, оружие — по Чемпиону, не по Окуляру.
+        let c = s.character_mut(&id).unwrap();
+        c.profile.features.clear();
+        c.profile.notes.push("Крит заклинаниями 19–20 (Великий Окуляр).".into());
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        hero_roll(&mut s, "атака: Огненный снаряд → Арбалетчик", true, 19, 5);
+        let note = s.apply_hero_roll().unwrap();
+        assert!(note.contains("крит (Великий Окуляр)"), "{note}");
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        hero_roll(&mut s, "атака: Кинжал", true, 19, 5);
+        assert!(s.apply_hero_roll().unwrap().contains("на кубе 19 — не крит"));
     }
 
     #[test]

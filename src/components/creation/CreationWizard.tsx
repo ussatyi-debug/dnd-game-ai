@@ -64,7 +64,8 @@ function companionDraft(mode: CompanionMode): Draft {
   if (r.background) d.backgroundId = r.background;
   if (r.gender === "f" || r.gender === "m") d.gender = r.gender;
   d.alignment = r.alignment;
-  d.appearance = [r.appearance, r.note].filter(Boolean).join(" ");
+  // Записка мастера «кто это» — в записи «Отряд: …», не во внешность (0.11.3).
+  d.appearance = r.appearance;
   return d;
 }
 
