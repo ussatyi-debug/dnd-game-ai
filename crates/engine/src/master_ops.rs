@@ -198,6 +198,7 @@ impl Session {
         let turn = self.master_turn;
         self.master_turn += 1;
         self.turn_narration.clear();
+        self.turn_written.clear();
         self.turn_start = None;
         // Вне игры (исправление места по просьбе игрока) сводку не трогаем: мир стоит.
         if self.scene_jump_turn == Some(turn)

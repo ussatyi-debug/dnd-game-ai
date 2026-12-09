@@ -428,6 +428,9 @@ pub struct Session {
     /// Рассказ мастера текущего хода (двухшаговый ход: второй шаг присылает только команды, а
     /// бросок, названный словами, движок ищет в рассказе — 0.11.2).
     pub(crate) turn_narration: String,
+    /// Команды, которые мастер написал в рассказе двухшагового хода (0.11.2): лечение, которое
+    /// второй шаг потерял, движок выполняет сам. В сохранение не идёт.
+    pub(crate) turn_written: String,
     /// Урон членам отряда по броскам пула, записанный движком в этом ходу: (ход, id, урон) —
     /// команда hp второго шага с тем же уроном не списывает его второй раз (0.11.2).
     pub(crate) pool_damage: Vec<(u64, String, u32)>,
@@ -603,6 +606,7 @@ impl Session {
             hero_roll_applied: None,
             turn_attacks: Vec::new(),
             turn_narration: String::new(),
+            turn_written: String::new(),
             pool_damage: Vec::new(),
             rest_xp: None,
             opening_turns: 0,
@@ -618,6 +622,15 @@ impl Session {
     /// Рассказ мастера текущего хода (до итога хода).
     pub fn turn_narration(&self) -> &str {
         &self.turn_narration
+    }
+
+    /// Команды из рассказа хода (двухшаговый ход).
+    pub fn turn_written(&self) -> &str {
+        &self.turn_written
+    }
+
+    pub fn set_turn_written(&mut self, written: &str) {
+        self.turn_written = written.to_string();
     }
 
     /// Напоминание мастеру о спокойном начале кампании (пока идут ходы вступления).
