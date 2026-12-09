@@ -1,6 +1,7 @@
 # Прогон набора записанных ходов на модели мастера (H7, пак 0.12.0): scripts/bench.
-# Запуск — вручную (Actions → «Прогон мастера» → Run workflow) или тегом bench-* на любой ветке
-# (кнопка появляется, когда файл есть в main). Ключ — секрет ANTHROPIC_API_KEY.
+# Запуск — вручную (Actions → «Прогон мастера» → Run workflow; кнопка появляется, когда файл есть
+# в main) или пушем ветки bench/* (так запускает разработчик до выпуска). Ключ — секрет
+# ANTHROPIC_API_KEY.
 name: Прогон мастера
 
 on:
@@ -16,7 +17,7 @@ on:
         description: Модель
         default: claude-haiku-5-5
   push:
-    tags: ["bench-*"]
+    branches: ["bench/**"]
 
 jobs:
   bench:
