@@ -1204,7 +1204,13 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
             _ => None,
         };
         let target = target.or(inferred.as_deref());
-        let member = target.and_then(|t| find_character(session, t).ok());
+        // Урон с целью в подписи («урон: Арбалетчик → Брам») — тоже урон члену отряда (0.11.2).
+        let member = target.and_then(|t| find_character(session, t).ok()).or_else(|| {
+            parsed
+                .as_ref()
+                .filter(|l| damage && target.is_none() && !l.target.is_empty())
+                .and_then(|l| find_character(session, &l.target).ok())
+        });
         // Цель броска: член отряда, «> цель» или цель из подписи («атака: Вор → Брам»).
         let target_name = match (&member, target) {
             (Some(id), _) => session.character(id).map_or_else(|_| id.clone(), |c| c.name.clone()),
@@ -1659,6 +1665,24 @@ mod tests {
             "{before:?} -> {after:?}"
         );
         assert!(turn.rolls[1].line.contains("урон записан движком"), "{}", turn.rolls[1].line);
+    }
+
+    #[test]
+    fn pool_damage_with_target_in_the_label_lands_on_the_member() {
+        let mut s = session();
+        s.start_combat(
+            vec![dnd_engine::NewFighter { name: "Вор".into(), ..Default::default() }],
+            false,
+            &[],
+        )
+        .unwrap();
+        let pool = s.deal_dice_pool(8).clone();
+        let d6 = pool.remaining(6)[0];
+        let before = s.character("pc.nikis").unwrap().hit_points;
+        let text = "Вор бьёт [[1d20+30 | атака: Вор → Никис]]. [[1d6 | урон: Вор → Никис]]";
+        resolve_pool(&mut s, text, false);
+        let after = s.character("pc.nikis").unwrap().hit_points;
+        assert_eq!(before.current + before.temporary - (after.current + after.temporary), d6);
     }
 
     #[test]
