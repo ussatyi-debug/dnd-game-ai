@@ -44,7 +44,10 @@ export async function loadOrigins(kind: OriginKind): Promise<OriginEntry[]> {
     return BACKGROUNDS.map((b) => ({ id: b.id, name: b.name, sub: SOURCE[b.source] ?? "", data: b }));
   }
   const doc = (await (await fetch(featuresUrl)).json()) as { records: Record<string, RawFeature> };
-  const late = Object.values(doc.records).filter((f) => !f.subclass && f.level >= 16);
+  // Умение подкласса 16–20 уровня (одно на класс в SRD) — строкой «Умение подкласса».
+  const late = Object.values(doc.records)
+    .filter((f) => f.level >= 16)
+    .map((f) => ({ ...f, name: f.subclass ? "Умение подкласса" : f.name }));
   return CLASSES.map((c) => ({
     id: c.id,
     name: c.name,
@@ -152,7 +155,7 @@ function levelFeatures(c: ClassEntry): string[][] {
   const sub = c.subclasses.find((s) => s.source === "srd") ?? c.subclasses[0];
   const subLevels = new Set((sub?.features ?? []).map((f) => f.level).filter((l) => l > c.subclassLevel));
   for (const l of subLevels) add(l, "Умение подкласса");
-  for (const l of c.asiLevels) add(l, l === 19 ? "Эпический дар" : "Улучшение характеристик");
+  for (const l of c.asiLevels) add(l, l === 19 ? "Эпический дар" : "Увеличение характеристик");
   for (const f of c.late) add(f.level, f.name);
   return rows;
 }
