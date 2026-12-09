@@ -298,6 +298,38 @@ impl Combat {
             .position(|f| fold(&f.name) == key)
             .or_else(|| self.fighters.iter().position(|f| name_in_text(&f.name, name)))
             .or_else(|| self.fighters.iter().position(|f| name_in_text(name, &f.name)))
+            .or_else(|| self.find_by_ordinal(name))
+    }
+
+    /// «Первый головорез» → «Головорез у поворота 1» (0.11.2, Haiku звал участников по порядку):
+    /// порядковое слово — номер в имени, остальные слова — как обычно; только если такой один.
+    fn find_by_ordinal(&self, name: &str) -> Option<usize> {
+        const ORDINALS: [(&str, &str); 5] =
+            [("перв", "1"), ("втор", "2"), ("трет", "3"), ("четв", "4"), ("пят", "5")];
+        let folded = fold(name);
+        let words: Vec<&str> =
+            folded.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+        let (pos, number) = words.iter().enumerate().find_map(|(i, w)| {
+            ORDINALS.iter().find(|(stem, _)| w.starts_with(stem)).map(|(_, n)| (i, *n))
+        })?;
+        let rest: Vec<&str> =
+            words.iter().enumerate().filter(|(i, _)| *i != pos).map(|(_, w)| *w).collect();
+        if rest.is_empty() {
+            return None;
+        }
+        let rest = rest.join(" ");
+        let hits: Vec<usize> = self
+            .fighters
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| {
+                let own = fold(&f.name);
+                own.split(|c: char| !c.is_alphanumeric()).any(|w| w == number)
+                    && name_in_text(&rest, &f.name)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        (hits.len() == 1).then(|| hits[0])
     }
 
     fn push_log(&mut self, line: String) {
@@ -1497,6 +1529,22 @@ mod tests {
         assert!(s.battle_unrewarded());
         assert!(s.chronicle().iter().any(|n| n.text.contains("Нелла")));
         assert!(s.notes.iter().any(|n| n.title.starts_with("Бой:") && n.text.contains("Итог")));
+    }
+
+    #[test]
+    fn fighter_found_by_ordinal_word() {
+        let mut s = session();
+        s.start_combat(
+            vec![foe("Головорез у поворота 1", 32), foe("Головорез у поворота 2", 32)],
+            false,
+            &[],
+        )
+        .unwrap();
+        let c = s.combat().unwrap();
+        let name = |q: &str| c.find(q).map(|i| c.fighters[i].name.clone());
+        assert_eq!(name("Первый головорез").as_deref(), Some("Головорез у поворота 1"));
+        assert_eq!(name("второго головореза").as_deref(), Some("Головорез у поворота 2"));
+        assert_eq!(name("третий головорез"), None);
     }
 
     #[test]
