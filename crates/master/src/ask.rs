@@ -922,12 +922,12 @@ pub fn expect_roll(session: &mut Session, cmd: &Value) -> Result<String, String>
     let aim = if target.is_empty() { String::new() } else { format!(" → {target}") };
     let mut line =
         format!("Объявлен бросок игрока: {}{aim} ({kind}{times}{mode}){dice_note}", sheet.label);
-    // Урон заклинания со спасброском, а спасбросок цели в этом ходу не брошен (0.11.2: второе
+    // Урон заклинания со спасброском, а спасбросок цели недавно не брошен (0.11.2: второе
     // «Священное пламя» — «огонь накрывает его» без броска).
-    if session.in_combat() && !session.foe_saved_this_turn() {
+    if session.in_combat() && !session.foe_saved_lately() {
         if let Some((spell, save)) = crate::rolls::hero_save_spell(session, &what) {
             line.push_str(&format!(
-                " ⚠ «{spell}» — спасбросок {save} цели, а его в этом ходу не было: сначала \
+                " ⚠ «{spell}» — спасбросок {save} цели, а его не было: сначала \
 [[1d20+мод | спасбросок {save}: цель]], урон — только при провале"
             ));
         }

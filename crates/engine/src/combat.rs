@@ -703,12 +703,13 @@ impl Session {
         Some(sum.max(1))
     }
 
-    /// Противник бросил спасбросок в этом ходу мастера.
-    pub fn foe_saved_this_turn(&self) -> bool {
+    /// Противник бросил спасбросок в этом или двух прошлых ходах мастера: урон заклинания
+    /// игрок бросает ходом-двумя позже спасброска, когда в ходе несколько бросков (0.11.2).
+    pub fn foe_saved_lately(&self) -> bool {
         self.combat
             .as_ref()
             .and_then(|c| c.last_foe_save.as_ref())
-            .is_some_and(|(_, turn)| *turn == self.master_turn)
+            .is_some_and(|(_, turn)| *turn + 2 >= self.master_turn)
     }
 
     /// Попала ли атака по участнику боя: (попала, КД цели). `None` — КД цели неизвестен.
