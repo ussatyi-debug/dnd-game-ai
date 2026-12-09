@@ -55,14 +55,17 @@ jobs:
         shell: bash
         run: |
           [ -d bench-out ] || exit 0
-          dest="$(mktemp -d)"
+          url="https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          dest="$(mktemp -d)/results"
+          if git ls-remote --exit-code --heads "$url" bench-results >/dev/null 2>&1; then
+            git clone -q --depth 1 -b bench-results "$url" "$dest"
+          else
+            git init -q "$dest" && git -C "$dest" checkout -q -b bench-results && git -C "$dest" remote add origin "$url"
+          fi
           cp -r bench-out "$dest/${{ github.run_id }}"
           cd "$dest"
-          git init -q && git checkout -q -b bench-results
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
-          git fetch -q --depth 1 origin bench-results && git reset -q --soft FETCH_HEAD || true
           git add -A && git commit -qm "Прогон ${{ github.run_id }} (${{ github.ref_name }})" && git push -q origin bench-results
       - uses: actions/upload-artifact@v4
         if: always()
