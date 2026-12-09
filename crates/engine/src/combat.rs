@@ -2210,6 +2210,12 @@ mod tests {
         let name = s.character(&id).unwrap().name.clone();
         s.set_fighter(&name, FighterStatus::Dead).unwrap();
         assert!(s.character(&id).unwrap().is_dead());
+        // Состояние «Мёртв» и «Стабилен» — и командой condition (без «ё» тоже).
+        let c = s.character_mut(&id).unwrap();
+        c.profile.conditions = vec!["Без сознания".into()];
+        c.set_condition("мертв", true).unwrap();
+        assert_eq!(c.profile.conditions, vec!["Мёртв".to_string()]);
+        assert!(c.set_condition("Стабилен", true).is_ok());
     }
 
     #[test]

@@ -207,7 +207,7 @@ pub struct HitDice {
 }
 
 /// Состояния 5e (истощение хранится отдельно уровнем).
-pub const CONDITIONS: [&str; 14] = [
+pub const CONDITIONS: [&str; 16] = [
     "Ослеплён",
     "Очарован",
     "Оглох",
@@ -222,6 +222,9 @@ pub const CONDITIONS: [&str; 14] = [
     "Опутан",
     "Ошеломлён",
     "Без сознания",
+    // 0.11.3: на 0 хитов — три успеха спасбросков от смерти, три провала.
+    "Стабилен",
+    "Мёртв",
 ];
 
 /// Полный лист (исходные данные).
@@ -557,11 +560,17 @@ impl Character {
             self.profile.exhaustion = if active { level } else { 0 };
             return Ok(format!("{}: истощение {}", self.name, self.profile.exhaustion));
         }
+        let fold = |s: &str| s.to_lowercase().replace('ё', "е");
+        let lower = fold(&lower);
         let canonical = CONDITIONS
             .iter()
-            .find(|c| c.to_lowercase() == lower || c.to_lowercase().starts_with(&lower))
+            .find(|c| fold(c) == lower || fold(c).starts_with(&lower))
             .ok_or_else(|| EngineError::UnknownCondition(name.to_string()))?;
         let list = &mut self.profile.conditions;
+        // «Мёртв» — вместо «Без сознания» и «Стабилен» (0.11.3).
+        if active && *canonical == "Мёртв" {
+            list.retain(|c| c != "Без сознания" && c != "Стабилен");
+        }
         if active {
             if !list.iter().any(|c| c == canonical) {
                 list.push((*canonical).to_string());
