@@ -864,10 +864,11 @@ pub fn expect_roll(session: &mut Session, cmd: &Value) -> Result<String, String>
             let (n, s) = d.split_once('d')?;
             Some((if n.is_empty() { 1 } else { n.parse().ok()? }, s.parse().ok()?))
         };
+        // Удвоенные кубы — только после натуральной 20 героя (0.11.2: Haiku счёл итог 20 критом).
         let crit = matches!(
             (parts(&dice), parts(&sheet.dice)),
             (Some((n, s)), Some((m, t))) if s == t && n == 2 * m
-        );
+        ) && !session.hero_attack_not_crit();
         if !crit {
             dice_note = format!(" (кубы по листу: {}, не {dice})", sheet.dice);
             dice = sheet.dice.clone();

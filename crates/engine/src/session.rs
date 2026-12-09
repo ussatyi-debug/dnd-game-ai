@@ -431,6 +431,8 @@ pub struct Session {
     /// Команды, которые мастер написал в рассказе двухшагового хода (0.11.2): лечение, которое
     /// второй шаг потерял, движок выполняет сам. В сохранение не идёт.
     pub(crate) turn_written: String,
+    /// Последняя атака героя: ход мастера и крит ли (натуральная 20). В сохранение не идёт.
+    pub(crate) hero_last_attack: Option<(u64, bool)>,
     /// Урон членам отряда по броскам пула, записанный движком в этом ходу: (ход, id, урон) —
     /// команда hp второго шага с тем же уроном не списывает его второй раз (0.11.2).
     pub(crate) pool_damage: Vec<(u64, String, u32)>,
@@ -607,6 +609,7 @@ impl Session {
             turn_attacks: Vec::new(),
             turn_narration: String::new(),
             turn_written: String::new(),
+            hero_last_attack: None,
             pool_damage: Vec::new(),
             rest_xp: None,
             opening_turns: 0,

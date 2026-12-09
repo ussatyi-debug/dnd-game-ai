@@ -416,9 +416,20 @@ impl Session {
             if label.starts_with("атак") {
                 target.as_ref().and_then(|t| {
                     self.note_combat_roll(CombatRollKind::Attack, &hero, t, total, &line);
-                    let (hit, ac) = self.attack_hits(t, total, roll.natural())?;
+                    let natural = roll.natural();
+                    let (hit, ac) = self.attack_hits(t, total, natural)?;
                     let outcome = if hit { "попадание" } else { "промах" };
-                    let text = format!("Атака {hero} по цели {t}: {total} против КД {ac} — {outcome}");
+                    // Крит — только натуральная 20 (0.11.2, Haiku счёл итог 20 при кубе 14
+                    // критом и попросил 2d8).
+                    let crit = natural == Some(20);
+                    self.hero_last_attack = Some((self.master_turn, crit));
+                    let die = match natural {
+                        Some(20) => " (натуральная 20 — крит: кубы урона вдвое)".to_string(),
+                        Some(n) if hit => format!(" (на кубе {n} — не крит)"),
+                        _ => String::new(),
+                    };
+                    let text =
+                        format!("Атака {hero} по цели {t}: {total} против КД {ac} — {outcome}{die}");
                     self.note_attack_outcome(&hero, t, hit, &text);
                     if !hit {
                         return Some(format!("{text}: урон не бросается"));
@@ -693,6 +704,12 @@ impl Session {
         self.turn_attacks
             .iter()
             .any(|a| a.turn == self.master_turn && a.target == name && a.actor == actor && a.hit)
+    }
+
+    /// Последняя атака героя (этот или прошлый ход мастера) была не критом: удвоенные кубы урона
+    /// мастер просит зря.
+    pub fn hero_attack_not_crit(&self) -> bool {
+        self.hero_last_attack.is_some_and(|(turn, crit)| !crit && turn + 1 >= self.master_turn)
     }
 
     /// Цель последней атаки `actor` в этом ходу мастера: урон без цели («урон: Вор») — по ней
@@ -1635,6 +1652,8 @@ mod tests {
         hero_roll(&mut s, "атака: Кинжал", true, 8, 5);
         let hit = s.apply_hero_roll().unwrap();
         assert!(hit.contains("13 против КД 10 — попадание"), "{hit}");
+        assert!(hit.contains("на кубе 8 — не крит"), "{hit}");
+        assert!(s.hero_attack_not_crit());
         s.commit_master_turn(s.checkpoint(), Vec::new());
         hero_roll(&mut s, "урон: Кинжал", false, 3, 3);
         let note = s.apply_hero_roll().unwrap();
