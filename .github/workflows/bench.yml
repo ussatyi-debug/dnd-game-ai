@@ -23,6 +23,8 @@ jobs:
   bench:
     name: Прогон мастера
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -48,6 +50,20 @@ jobs:
             --runs "${{ inputs.runs || '3' }}" --cases "${{ inputs.cases || '' }}" \
             --model "${{ inputs.model || 'claude-haiku-5-5' }}" --out bench-out
           cat bench-out/report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Результаты — в ветку bench-results
+        if: always()
+        shell: bash
+        run: |
+          [ -d bench-out ] || exit 0
+          dest="$(mktemp -d)"
+          cp -r bench-out "$dest/${{ github.run_id }}"
+          cd "$dest"
+          git init -q && git checkout -q -b bench-results
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git fetch -q --depth 1 origin bench-results && git reset -q --soft FETCH_HEAD || true
+          git add -A && git commit -qm "Прогон ${{ github.run_id }} (${{ github.ref_name }})" && git push -q origin bench-results
       - uses: actions/upload-artifact@v4
         if: always()
         with:

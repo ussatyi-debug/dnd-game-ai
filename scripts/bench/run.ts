@@ -139,6 +139,8 @@ interface Result {
   refusals: string[];
   repaired: boolean;
   checked: boolean;
+  /** Просьба проверки хода (время или место разошлись со сценой). */
+  checkNote?: string;
   bare: string[];
   fabricated: string[];
   attacks: number;
@@ -242,6 +244,7 @@ async function runCase(c: Case, run: number): Promise<Result> {
     const check = engine.call<string | null>({ cmd: "master_turn_check", text: turn.text });
     if (check) {
       result.checked = true;
+      result.checkNote = check;
       history.length = baseLen;
       history.push({ role: "master", text }, { role: "player", text: check });
       const fix = await gen(req.system, history, usage);
@@ -292,6 +295,12 @@ for (const c of cases) {
     const r = await runCase(c, run);
     results.push(r);
     console.log(r.ok ? `${(r.ms / 1000).toFixed(1)} с` : `ошибка: ${r.error}`);
+    // Коротко — в лог прогона: артефакт не всегда можно скачать.
+    const flat = (t: string, n: number) => t.replace(/\s+/g, " ").slice(0, n);
+    if (r.checkNote) console.log(`   проверка: ${flat(r.checkNote, 220)}`);
+    for (const x of r.refusals) console.log(`   отказ: ${flat(x, 220)}`);
+    if (r.hitsWithoutDamage.length) console.log(`   без урона: ${flat(r.hitsWithoutDamage.join(" | "), 300)}`);
+    console.log(`   рассказ: ${flat(r.text, 700)}`);
   }
 }
 
