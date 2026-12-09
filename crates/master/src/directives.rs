@@ -1342,6 +1342,25 @@ fn run_blocks(session: &mut Session, blocks: &[String], skip_repeats: bool) -> V
             all.insert(other, cmd);
         }
     }
+    // Пометки опыта — раньше отдыха и начисления того же хода (0.11.2, Haiku: rest, потом
+    // xp_note за бой — опыт за бой на этом отдыхе не начислился).
+    let is = |c: &Result<Value, String>, names: &[&str]| {
+        c.as_ref().ok().is_some_and(|v| names.contains(&command_name(v).as_str()))
+    };
+    if let Some(first) = all.iter().position(|c| is(c, &["rest", "xp"])) {
+        let mut notes = Vec::new();
+        let mut i = first;
+        while i < all.len() {
+            if is(&all[i], &["xp_note"]) {
+                notes.push(all.remove(i));
+            } else {
+                i += 1;
+            }
+        }
+        for (k, note) in notes.into_iter().enumerate() {
+            all.insert(first + k, note);
+        }
+    }
     {
         for cmd in all {
             if skip_repeats {
@@ -1521,6 +1540,16 @@ mod tests {
 
     fn session() -> Session {
         Session::demo(Xoshiro256::from_seed(5))
+    }
+
+    #[test]
+    fn xp_note_goes_before_the_rest() {
+        let mut s = session();
+        let turn = apply_directives(
+            &mut s,
+            "```engine\n{\"cmd\":\"rest\",\"kind\":\"long\"}\n{\"cmd\":\"xp_note\",\"text\":\"бой\",\"xp\":40}\n```",
+        );
+        assert!(turn.actions[0].summary.contains("Пометка опыта"), "{:?}", turn.actions);
     }
 
     #[test]
