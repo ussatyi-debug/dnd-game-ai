@@ -1074,6 +1074,27 @@ impl Session {
         Ok(())
     }
 
+    /// Минуты игры сейчас: день × сутки + время сцены (без времени — полдень).
+    fn game_minutes(&self) -> i64 {
+        let time = self.scene.time.as_deref().and_then(crate::clock::minutes).unwrap_or(12 * 60);
+        i64::from(self.scene.day) * crate::clock::DAY_MINUTES + time
+    }
+
+    /// Длительный отдых слишком рано (0.11.2, Haiku: «днём отдыхаю» — второй длительный отдых
+    /// через 10 часов после первого): по правилам — один длительный отдых за сутки; движок
+    /// пускает следующий, когда с начала прошлого прошло 16 часов (8 часов сна и 8 бодрствования).
+    pub fn long_rest_too_soon(&self) -> Option<String> {
+        let last = self.last_long_rest?;
+        let passed = self.game_minutes() - last;
+        (passed < 16 * 60).then(|| {
+            format!(
+                "длительный отдых был {} ч назад — не чаще раза в сутки: днём — короткий отдых \
+или просто прошедшее время (scene advance)",
+                passed.max(0) / 60
+            )
+        })
+    }
+
     /// Отдых отряда с записью в журнал.
     /// Возвращает строки восстановленного по персонажам и строку выплаты опыта (длительный отдых
     /// выплачивает журнал опыта, 0.11.1).
@@ -1085,6 +1106,9 @@ impl Session {
         }
         if self.scene.mood == Mood::Battle {
             self.scene.mood = Mood::Calm;
+        }
+        if kind == RestKind::Long {
+            self.last_long_rest = Some(self.game_minutes());
         }
         let hp_before: Vec<(String, u32)> =
             self.party.iter().map(|c| (c.id.clone(), c.hit_points.current)).collect();
@@ -1167,6 +1191,19 @@ mod tests {
 
     fn session() -> Session {
         Session::demo(Xoshiro256::from_seed(1))
+    }
+
+    #[test]
+    fn second_long_rest_waits_for_a_day() {
+        let mut s = session();
+        s.scene.time = Some("22:00".into());
+        assert!(s.long_rest_too_soon().is_none());
+        s.master_rest(RestKind::Long);
+        s.scene.day += 1;
+        s.scene.time = Some("08:00".into());
+        assert!(s.long_rest_too_soon().is_some(), "10 часов спустя — рано");
+        s.scene.time = Some("21:00".into());
+        assert!(s.long_rest_too_soon().is_none(), "через сутки без часа — можно");
     }
 
     #[test]

@@ -145,6 +145,10 @@ pub struct SaveData {
     /// напоминание пропадало).
     #[cfg_attr(feature = "serde", serde(default))]
     pub unrewarded_battle: Option<(String, u32)>,
+    /// Начало последнего длительного отдыха в минутах игры (0.11.2: Haiku отдыхал дважды
+    /// за сутки).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub last_long_rest: Option<i64>,
 }
 
 /// Итог загрузки.
@@ -353,6 +357,7 @@ impl Session {
         let (label, xp) = save.unrewarded_battle.unwrap_or_default();
         self.combat_xp_label = label;
         self.combat_xp_hint = xp;
+        self.last_long_rest = save.last_long_rest;
         self.tasks = save.tasks.into_iter().filter(|t| ids.contains(&t.character)).collect();
         self.chat_archive.clear();
         self.repair_links();
@@ -449,6 +454,7 @@ mod tests {
             opening_turns: state.opening_turns,
             recruits: state.recruits,
             unrewarded_battle: state.unrewarded_battle,
+            last_long_rest: state.last_long_rest,
         }
     }
 

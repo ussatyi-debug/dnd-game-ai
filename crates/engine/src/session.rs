@@ -215,6 +215,8 @@ pub struct SaveState {
     pub recruits: Vec<crate::recruit::RecruitRequest>,
     /// Закрытый бой без пометки опыта: что за бой и опыт по бестиарию (0.11.2).
     pub unrewarded_battle: Option<(String, u32)>,
+    /// Начало последнего длительного отдыха в минутах игры (0.11.2).
+    pub last_long_rest: Option<i64>,
 }
 
 /// Заявка игрока этого хода — для проверки ответа мастера (25.11.2026). В сохранение не идёт.
@@ -433,6 +435,8 @@ pub struct Session {
     pub(crate) turn_written: String,
     /// Последняя атака героя: ход мастера и крит ли (натуральная 20). В сохранение не идёт.
     pub(crate) hero_last_attack: Option<(u64, bool)>,
+    /// Начало последнего длительного отдыха в минутах игры (день × сутки + время), 0.11.2.
+    pub(crate) last_long_rest: Option<i64>,
     /// Урон членам отряда по броскам пула, записанный движком в этом ходу: (ход, id, урон) —
     /// команда hp второго шага с тем же уроном не списывает его второй раз (0.11.2).
     pub(crate) pool_damage: Vec<(u64, String, u32)>,
@@ -610,6 +614,7 @@ impl Session {
             turn_narration: String::new(),
             turn_written: String::new(),
             hero_last_attack: None,
+            last_long_rest: None,
             pool_damage: Vec::new(),
             rest_xp: None,
             opening_turns: 0,
@@ -1219,6 +1224,7 @@ impl Session {
             unrewarded_battle: self
                 .battle_unrewarded
                 .then(|| (self.combat_xp_label.clone(), self.combat_xp_hint)),
+            last_long_rest: self.last_long_rest,
         }
     }
 }

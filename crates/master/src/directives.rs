@@ -779,6 +779,12 @@ fn run_global(session: &mut Session, name: &str, cmd: &Value) -> Option<Result<S
                 "long" => RestKind::Long,
                 other => return Err(format!("неизвестный отдых «{other}»")),
             };
+            if kind == RestKind::Long {
+                if let Some(why) = session.long_rest_too_soon() {
+                    session.log(format!("Отказ (отдых): {why}"));
+                    return Err(why);
+                }
+            }
             let (lines, xp) = session.master_rest(kind);
             let mut text = last_log(session);
             if !lines.is_empty() {
