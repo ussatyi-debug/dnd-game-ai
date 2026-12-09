@@ -429,10 +429,12 @@ fn roll_of(
     let sheet = crate::rolls::hero_roll_at(session, &ask.what, ask.level)?;
     let shown = |n: &[i32]| n.iter().map(i32::to_string).collect::<Vec<_>>().join(", ");
     let count = usize::try_from(ask.count.max(1)).unwrap_or(1);
+    // «1d20» в объявлении атаки или проверки — тот же d20 (0.11.3: Haiku объявил лучи
+    // «dice: 1d20, count: 3» — три атаки ушли одной суммой).
     let base = PlayerRoll {
         label: sheet.label.clone(),
         modifier: sheet.modifier,
-        d20: sheet.d20 && ask.dice.trim().is_empty(),
+        d20: sheet.d20 && (ask.dice.trim().is_empty() || dice_size(&ask.dice) == Some((1, 20))),
         source,
         ..PlayerRoll::default()
     };
@@ -925,6 +927,10 @@ pub fn expect_roll(session: &mut Session, cmd: &Value) -> Result<String, String>
     }
     let sheet = crate::rolls::hero_roll_at(session, &what, level)?;
     let mut dice = dice_kind(text_of(cmd, "dice"))?;
+    // d20 атаки или проверки — без поля кубов: «1d20» значит то же.
+    if sheet.d20 && dice_size(&dice) == Some((1, 20)) {
+        dice.clear();
+    }
     // Кубы урона и лечения — по листу (0.11.2: «Священное пламя» на 4 уровне — 2d8 от мастера).
     // Вдвое больше кубов по листу — крит, его мастер объявляет сам.
     let mut dice_note = String::new();
@@ -1345,10 +1351,12 @@ mod tests {
             &[],
         )
         .unwrap();
+        // «dice: 1d20» у атаки — тот же d20.
         declare(
             &mut s,
-            json!({"cmd":"expect_roll","what":"атака: Мистический заряд → Голем","count":3}),
+            json!({"cmd":"expect_roll","what":"атака: Мистический заряд → Голем","dice":"1d20","count":3}),
         );
+        assert!(s.expected_roll().unwrap().dice.is_empty());
         let ask = read(&s, "3d20: 19 + 9 + 1 = 29");
         s.set_turn_ask(ask);
         let note = s.apply_hero_roll().unwrap();
