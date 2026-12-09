@@ -1418,6 +1418,26 @@ fn run_blocks(session: &mut Session, blocks: &[String], skip_repeats: bool) -> V
             all[slot] = cmd;
         }
     }
+    // Сцена (новый день, время, место), присланная после начала боя, — раньше него: иначе бой
+    // тут же закрывается сменой дня (0.12.0, Haiku: «Утро… бой» — «бой закрыт движком: новый день»).
+    if let Some(start) = all.iter().position(|c| combat_kind(c) == Some(1)) {
+        let is_scene =
+            |c: &Result<Value, String>| c.as_ref().is_ok_and(|v| command_name(v) == "scene");
+        let late: Vec<usize> = (start + 1..all.len()).filter(|&i| is_scene(&all[i])).collect();
+        if !late.is_empty() {
+            let moved: Vec<Result<Value, String>> = late.iter().map(|&i| all[i].clone()).collect();
+            let rest: Vec<Result<Value, String>> = all
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !late.contains(i))
+                .map(|(_, c)| c.clone())
+                .collect();
+            let mut ordered = rest[..start].to_vec();
+            ordered.extend(moved);
+            ordered.extend_from_slice(&rest[start..]);
+            all = ordered;
+        }
+    }
     // Пометки опыта — раньше отдыха и начисления того же хода (0.11.2, Haiku: rest, потом
     // xp_note за бой — опыт за бой на этом отдыхе не начислился).
     let is = |c: &Result<Value, String>, names: &[&str]| {
@@ -2270,5 +2290,13 @@ mod tests {
             names.contains(&"Маг".to_string()) && names.contains(&"Ветеран".to_string()),
             "{names:?}"
         );
+        // Новый день после начала боя в том же ответе — сначала день, потом бой (0.12.0).
+        s.end_combat("", None).unwrap();
+        let day = s.scene().day;
+        let reply = "Утро. Бой.\n```engine\n{\"cmd\":\"combat\",\"start\":true,\"foes\":[{\"name\":\"Маг\",\"role\":\"маг\"}]}\n{\"cmd\":\"scene\",\"day\":DAY,\"time\":\"утро\"}\n```".replace("DAY", &(day + 1).to_string());
+        let turn = apply_directives(&mut s, &reply);
+        assert!(turn.actions.iter().all(|a| a.ok), "{:?}", turn.actions);
+        assert_eq!(s.scene().day, day + 1);
+        assert!(s.combat().is_some(), "бой закрыт сменой дня");
     }
 }
