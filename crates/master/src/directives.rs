@@ -200,6 +200,11 @@ fn protocol_line(line: &str) -> Option<String> {
     if t == "***" || t == "* * *" {
         return None;
     }
+    // Название команды строкой рассказа (0.11.2, Haiku: «expect_roll Внимательность: проверь…»)
+    // — служебная строка; бросок объявляет команда второго шага или движок по тексту.
+    if ["expect_roll", "roll_total", "xp_note"].iter().any(|c| t.starts_with(c)) {
+        return None;
+    }
     // Одинокая ограда блока команд (0.11.2, Haiku: «```» после команды без начала блока).
     if t.starts_with("```") && t[3..].chars().all(|c| c.is_ascii_alphabetic()) {
         return None;
@@ -1928,6 +1933,8 @@ mod tests {
     fn protocol_lines_leave_the_story() {
         assert_eq!(protocol_line("roll Обнаружение магии (магия)"), None);
         assert_eq!(protocol_line("***"), None);
+        assert_eq!(protocol_line("expect_roll Внимательность: проверь, заметил ли Брам"), None);
+        assert_eq!(protocol_line("```"), None);
         assert_eq!(
             protocol_line("roll [[1d20+2 | атака: Волк]]").as_deref(),
             Some("[[1d20+2 | атака: Волк]]")
