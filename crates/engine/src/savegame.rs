@@ -141,6 +141,10 @@ pub struct SaveData {
     /// Предложения мастера принять в отряд, ждущие игрока (0.11.2: пропадали при загрузке).
     #[cfg_attr(feature = "serde", serde(default))]
     pub recruits: Vec<crate::recruit::RecruitRequest>,
+    /// Закрытый бой без пометки опыта: что за бой и опыт по бестиарию (0.11.2: после загрузки
+    /// напоминание пропадало).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub unrewarded_battle: Option<(String, u32)>,
 }
 
 /// Итог загрузки.
@@ -344,6 +348,11 @@ impl Session {
         self.opening_turns = save.opening_turns;
         self.next_recruit_id = save.recruits.iter().map(|r| r.id).max().unwrap_or(0);
         self.recruits = save.recruits;
+        self.battle_unrewarded = save.unrewarded_battle.is_some();
+        self.battle_unrewarded_turns = 0;
+        let (label, xp) = save.unrewarded_battle.unwrap_or_default();
+        self.combat_xp_label = label;
+        self.combat_xp_hint = xp;
         self.tasks = save.tasks.into_iter().filter(|t| ids.contains(&t.character)).collect();
         self.chat_archive.clear();
         self.repair_links();
@@ -439,6 +448,7 @@ mod tests {
             rests: state.rests,
             opening_turns: state.opening_turns,
             recruits: state.recruits,
+            unrewarded_battle: state.unrewarded_battle,
         }
     }
 
@@ -747,5 +757,19 @@ mod tests {
         let save = round_trip(&s);
         t.load(save).unwrap();
         assert_eq!(t.expected_roll(), None);
+    }
+
+    #[test]
+    fn unrewarded_battle_survives_loading() {
+        let mut s = session();
+        let bandit =
+            crate::NewFighter { name: "Бандит".into(), xp: 25, ..Default::default() };
+        s.start_combat(vec![bandit], false, &[]).unwrap();
+        s.end_combat("победа", None).unwrap();
+        let mut t = session();
+        t.load(round_trip(&s)).unwrap();
+        assert!(t.battle_unrewarded());
+        assert_eq!(t.combat_xp_hint(), 25);
+        assert!(t.combat_xp_label.contains("Бандит"), "{}", t.combat_xp_label);
     }
 }

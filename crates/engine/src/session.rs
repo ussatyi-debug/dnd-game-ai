@@ -213,6 +213,8 @@ pub struct SaveState {
     pub opening_turns: u32,
     /// Предложения мастера принять в отряд (0.11.2).
     pub recruits: Vec<crate::recruit::RecruitRequest>,
+    /// Закрытый бой без пометки опыта: что за бой и опыт по бестиарию (0.11.2).
+    pub unrewarded_battle: Option<(String, u32)>,
 }
 
 /// Заявка игрока этого хода — для проверки ответа мастера (25.11.2026). В сохранение не идёт.
@@ -1198,6 +1200,9 @@ impl Session {
             rests: self.rests,
             opening_turns: self.opening_turns,
             recruits: self.recruits.clone(),
+            unrewarded_battle: self
+                .battle_unrewarded
+                .then(|| (self.combat_xp_label.clone(), self.combat_xp_hint)),
         }
     }
 }
