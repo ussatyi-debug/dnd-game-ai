@@ -276,12 +276,13 @@ export default function CreationWizard({ onClose, onConfirm, companion, levelUp 
               update={update}
               levelUp={levelStart && !levelStart.fromSheet ? { subclassChosen: Boolean(levelStart.draft.picks["class.subclass"]?.length) && draft.level - 1 >= (resolve(draft).cls?.subclassLevel ?? 99) } : undefined}
               locks={levelStart?.locks}
+              companionMax={companion?.maxLevel}
             />
           )}
           {!quick && step === "feats" && <StepFeats draft={draft} update={update} locks={levelStart?.locks} />}
           {!quick && step === "spells" && <StepSpells draft={draft} update={update} locks={levelStart?.locks} />}
           {!quick && step === "abilities" && <StepAbilities draft={draft} update={update} />}
-          {!quick && step === "details" && <StepDetails draft={draft} update={update} />}
+          {!quick && step === "details" && <StepDetails draft={draft} update={update} companion={Boolean(companion)} />}
           {!quick && step === "sheet" && spec && <HeroSheet draft={draft} spec={spec} />}
           {!quick && <Issues items={issues} />}
           {error && <p className="rounded-md border border-fumble/60 bg-fumble/10 px-3 py-2 text-sm text-fumble">{error}</p>}
@@ -304,7 +305,17 @@ export default function CreationWizard({ onClose, onConfirm, companion, levelUp 
             onClick={confirm}
             className="rounded-lg border border-gold bg-gold/15 px-4 py-2 text-sm font-medium text-gold disabled:opacity-40"
           >
-            {busy ? (levelUp ? "Повышаю…" : "Собираю мир…") : levelUp ? "Повысить уровень" : "Подтвердить и начать приключение"}
+            {busy
+              ? levelUp
+                ? "Повышаю…"
+                : companion
+                  ? "Принимаю в отряд…"
+                  : "Собираю мир…"
+              : levelUp
+                ? "Повысить уровень"
+                : companion
+                  ? "Принять в отряд"
+                  : "Подтвердить и начать приключение"}
           </button>
         ) : (
           <button

@@ -276,18 +276,30 @@ export function StepBackground({ draft, update }: StepProps) {
 
 // ───────────────────────────── 3. Класс ─────────────────────────────
 
-export function StepClass({ draft, update, levelUp, locks }: StepProps & { levelUp?: { subclassChosen: boolean } }) {
+export function StepClass({
+  draft,
+  update,
+  levelUp,
+  locks,
+  companionMax,
+}: StepProps & { levelUp?: { subclassChosen: boolean }; companionMax?: number }) {
   const r = resolve(draft);
   const tier = TIERS.find((t) => t.id === draft.tier) ?? TIERS[0];
+  // Спутник (0.11.2): уровни не выше «уровень героя − 1», без дня появления в мире.
+  const tiers = companionMax ? TIERS.filter((t) => t.levels[0] <= companionMax) : TIERS;
+  const levels = companionMax ? tier.levels.filter((l) => l <= companionMax) : tier.levels;
   const kit = pick(draft, "equip.class")[0] ?? "kit";
   return (
     <div className="space-y-4">
       {!levelUp && (
-      <Section title="Уровень начала" hint="ступень определяет день кампании, в который появится герой">
+      <Section
+        title={companionMax ? "Уровень спутника" : "Уровень начала"}
+        hint={companionMax ? `не выше ${companionMax} (уровень героя − 1)` : "ступень определяет день кампании, в который появится герой"}
+      >
         <div className="flex flex-wrap gap-2">
           <Segmented
             value={String(draft.tier) as "1" | "2" | "3"}
-            options={TIERS.map((t) => ({ id: String(t.id) as "1" | "2" | "3", label: t.label }))}
+            options={tiers.map((t) => ({ id: String(t.id) as "1" | "2" | "3", label: t.label }))}
             onChange={(v) =>
               update((d) => {
                 d.tier = Number(v) as 1 | 2 | 3;
@@ -299,7 +311,7 @@ export function StepClass({ draft, update, levelUp, locks }: StepProps & { level
           />
           <Segmented
             value={String(draft.level)}
-            options={tier.levels.map((l) => ({ id: String(l), label: `${l} ур.` }))}
+            options={levels.map((l) => ({ id: String(l), label: `${l} ур.` }))}
             onChange={(v) =>
               update((d) => {
                 d.level = Number(v);
@@ -308,10 +320,12 @@ export function StepClass({ draft, update, levelUp, locks }: StepProps & { level
             }
           />
         </div>
-        <p className="text-xs text-muted">
-          {tier.days ? `Герой появится в мире между ${tier.days[0]} и ${tier.days[1]} днём кампании.` : "Герой появится в актуальное время кампании."}{" "}
-          Место — на шаге «Личность».
-        </p>
+        {!companionMax && (
+          <p className="text-xs text-muted">
+            {tier.days ? `Герой появится в мире между ${tier.days[0]} и ${tier.days[1]} днём кампании.` : "Герой появится в актуальное время кампании."}{" "}
+            Место — на шаге «Личность».
+          </p>
+        )}
       </Section>
       )}
 
@@ -879,12 +893,13 @@ function EquipmentBreakdown({ draft }: { draft: Draft }) {
   );
 }
 
-export function StepDetails({ draft, update }: StepProps) {
+export function StepDetails({ draft, update, companion }: StepProps & { companion?: boolean }) {
   const r = resolve(draft);
   const die = r.cls?.hitDie ?? 8;
   const portrait = r.species ? portraitUrl(portraitKey(r.species.id, draft.gender)) : null;
   const eq = useMemo(() => equipment(draft), [draft]);
-  const places = startPlaces(draft.backgroundId);
+  // Спутник уже рядом с героем — места начала у него нет (0.11.2).
+  const places = companion ? [] : startPlaces(draft.backgroundId);
   const chosenPlace = pick(draft, "start.place")[0] ?? "";
   return (
     <div className="space-y-4">
