@@ -2240,6 +2240,15 @@ mod tests {
         let turn = apply_directives(&mut s, reply);
         assert!(turn.actions.iter().all(|a| a.ok), "{:?}", turn.actions);
         // Конец прежнего боя, начало нового и участники — в одном ответе (0.11.3).
+        let mut s = session();
+        s.start_combat(
+            vec![dnd_engine::NewFighter {
+                name: "Инструктор".into(), ..Default::default()
+            }],
+            false,
+            &[],
+        )
+        .unwrap();
         let reply = "Новые противники.\n```engine\n{\"cmd\":\"combat\",\"end\":true,\"outcome\":\"учения окончены\"}\n{\"cmd\":\"combat\",\"start\":true,\"foes\":[{\"name\":\"Маг\",\"role\":\"маг\"}]}\n{\"cmd\":\"combat\",\"add\":[{\"name\":\"Ветеран\",\"role\":\"ветеран\"}]}\n```";
         let turn = apply_directives(&mut s, reply);
         assert!(turn.actions.iter().all(|a| a.ok), "{:?}", turn.actions);
