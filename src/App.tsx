@@ -23,6 +23,7 @@ import TreasuryWindow from "./components/TreasuryWindow";
 import {
   aiChat,
   aiUpdate,
+  masterHistoryText,
   masterNarration,
   syncChatArchive,
   masterUpdateApply,
@@ -332,8 +333,8 @@ export default function App() {
   const [models, setModels] = useState<ModelInfo[]>([]);
   const nextId = useRef(1);
 
-  const addMessage = useCallback((author: ChatMessage["author"], text: string, model?: string) => {
-    const message: ChatMessage = { id: nextId.current++, author, text, time: now(), model };
+  const addMessage = useCallback((author: ChatMessage["author"], text: string, model?: string, forMaster?: string) => {
+    const message: ChatMessage = { id: nextId.current++, author, text, time: now(), model, ...(forMaster ? { forMaster } : {}) };
     setMessages((prev) => [...prev, message]);
     return message;
   }, []);
@@ -709,9 +710,11 @@ export default function App() {
     const prior = messages.filter((m) => m.id < playerMessage.id && (m.author === "player" || m.author === "master"));
     const recent = recentTurns(prior, playerMessage);
     archiveOldChat(prior.slice(0, prior.length - (recent.length - 1)));
+    // Мастеру — его ответы как он их написал (теги пула целы), а не текст чата с итогами бросков
+    // и строками движка: иначе слабая модель подражает строкам движка (H1, 0.11.3).
     const turns = recent.map((m) => ({
       role: m.author === "player" ? ("player" as const) : ("master" as const),
-      text: m.text,
+      text: m.author === "master" && m.forMaster ? m.forMaster : m.text,
     }));
     return compressHistory(turns);
   }
@@ -782,7 +785,12 @@ export default function App() {
           reply.cached_tokens,
           reply.cache_write_tokens,
         );
-        const message = addMessage("master", reply.hero_roll ? `${reply.hero_roll}\n\n${reply.text}` : reply.text, reply.model);
+        const message = addMessage(
+          "master",
+          reply.hero_roll ? `${reply.hero_roll}\n\n${reply.text}` : reply.text,
+          reply.model,
+          reply.history_text,
+        );
         readySignal();
         devLog.add(
           "engine",
@@ -901,12 +909,15 @@ export default function App() {
     const controller = new AbortController();
     abortRef.current = controller;
     const reply: ChatMessage = { id: nextId.current++, author: "master", text: "", time: now(), model: tierName };
+    /** Ход для истории мастера: ответ модели с тегами пула (H1, 0.11.3). */
+    let forMaster = "";
     // Ответ приходит потоком: первая часть добавляет сообщение, следующие обновляют его.
     const show = (text: string) => {
+      const extra = forMaster ? { forMaster } : {};
       setMessages((prev) =>
         prev.some((m) => m.id === reply.id)
-          ? prev.map((m) => (m.id === reply.id ? { ...m, text } : m))
-          : [...prev, { ...reply, text }],
+          ? prev.map((m) => (m.id === reply.id ? { ...m, text, ...extra } : m))
+          : [...prev, { ...reply, text, ...extra }],
       );
     };
     setThinking(true);
@@ -964,7 +975,9 @@ export default function App() {
         brokenTail = prose.length > 0 && !hasProse(text);
         // Выражения пула [[1d8+3]]: движок считает итог из кубов хода и подставляет числом.
         // Часть до запроса броска, которую продолжение пересказало, — не дважды (0.11.2).
-        const pooled = await masterPool(joinRounds(prose, text), !twoStep);
+        const joined = joinRounds(prose, text);
+        forMaster = await masterHistoryText(joined);
+        const pooled = await masterPool(joined, !twoStep);
         rolled.push(...pooled.rolls);
         if (pooled.commands) carried += `${pooled.commands}\n`;
         const full = pooled.text;
@@ -995,7 +1008,10 @@ export default function App() {
             const fix = await gen(system, history, () => undefined, controller.signal);
             raw.push(fix);
             const fixed = await masterApplyTurnCheck(fix);
-            if (fixed.text) turn.text = fixed.text;
+            if (fixed.text) {
+              turn.text = fixed.text;
+              forMaster = await masterHistoryText(fix);
+            }
             turn.actions.push(...fixed.actions.map((a) => ({ ...a, summary: `проверка хода: ${a.summary}` })));
           } catch (e) {
             devLog.add("error", "Проверка хода не удалась", errorText(e));

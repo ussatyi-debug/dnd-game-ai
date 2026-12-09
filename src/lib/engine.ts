@@ -324,6 +324,12 @@ export interface MasterNarration {
   actions?: MasterAction[];
 }
 
+/** Ход для истории мастера (H1, 0.11.3): ответ модели как написан — теги `[[…]]` целы, без
+ *  блоков команд и «СЕЙЧАС». Состояние не меняет. */
+export function masterHistoryText(text: string): Promise<string> {
+  return call<string>("master_history_text", { text });
+}
+
 export function masterNarration(text: string): Promise<MasterNarration> {
   return call<MasterNarration>("master_narration", { text });
 }
@@ -1053,6 +1059,8 @@ export interface MasterReply {
   text: string;
   /** Итог броска героя, внесённого движком в бой, — строкой перед рассказом (0.11.3). */
   hero_roll?: string | null;
+  /** Ход для истории мастера: ответ модели с тегами пула (H1, 0.11.3). */
+  history_text?: string;
   provider: Provider;
   model: string;
   actions: MasterAction[];

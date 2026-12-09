@@ -124,6 +124,9 @@ pub struct MasterReply {
     pub blocks: Vec<PromptBlock>,
     /// Итог броска героя, внесённого движком в бой, — строкой перед рассказом (0.11.3).
     pub hero_roll: Option<String>,
+    /// Ход для истории мастера (H1, 0.11.3): ответ модели как написан — теги `[[…]]` целы, без
+    /// блоков команд, «СЕЙЧАС», строки броска героя и «🎲 Бросок». Игрок видит `text`.
+    pub history_text: String,
 }
 
 /// Блок запроса для «Логирования».
@@ -550,6 +553,7 @@ pub async fn chat_with(
         requests: 1,
         blocks: Vec::new(),
         hero_roll: None,
+        history_text: String::new(),
     })
 }
 

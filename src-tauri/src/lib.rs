@@ -1064,6 +1064,8 @@ async fn ai_chat(
     };
     // Часть до запроса броска, которую продолжение пересказало, — не дважды (0.11.2).
     let mut full = dnd_master::join_rounds(&prose, &reply.text);
+    // История мастера — его ответ с тегами пула, а не текст чата (H1, 0.11.3).
+    reply.history_text = dnd_master::narration_parts(&full).0;
     reply.prompt_tokens = prompt_tokens;
     reply.cached_tokens = cached_tokens;
     reply.cache_write_tokens = cache_write_tokens;
@@ -1155,6 +1157,7 @@ async fn ai_chat(
             let fixed = dnd_master::apply_turn_check(&mut *lock(&session)?, &fix.text);
             if let Some(text) = fixed.text {
                 turn.text = text;
+                reply.history_text = dnd_master::narration_parts(&fix.text).0;
             }
             turn.actions.extend(fixed.actions.into_iter().map(|mut a| {
                 a.summary = format!("проверка хода: {}", a.summary);
