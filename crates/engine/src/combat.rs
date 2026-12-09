@@ -453,6 +453,10 @@ impl Session {
             let line = format!("{hero} — {}: {total}", roll.label);
             if label.starts_with("атак") {
                 target.as_ref().and_then(|t| {
+                    // Несколько атак одним броском (лучи, мультиатака) — каждая по отдельности.
+                    if roll.d20 && roll.each.len() > 1 && !roll.given_total {
+                        return self.hero_attack_series(&hero_id, &hero, t, &roll);
+                    }
                     self.note_combat_roll(CombatRollKind::Attack, &hero, t, total, &line);
                     let natural = roll.natural();
                     let (hit, ac) = self.attack_hits(t, total, natural)?;
@@ -772,6 +776,61 @@ impl Session {
     /// мастер просит зря.
     /// Порог крита для атаки героя: заклинание (название атаки — заклинание каталога) или
     /// оружие и безоружный удар.
+    /// Серия атак героя одним броском («3d20: 19 + 11 + 6» — три луча Мистического заряда):
+    /// попадание и крит — по каждому кубу, а не по сумме (0.11.3, Никис: сумма 63 ушла одной
+    /// атакой, крит Окуляра на 19 потерялся).
+    fn hero_attack_series(
+        &mut self,
+        hero_id: &str,
+        hero: &str,
+        target: &str,
+        roll: &crate::session::PlayerRoll,
+    ) -> Option<String> {
+        let (threshold, source) = self.hero_crit_threshold(hero_id, &roll.label);
+        let count = roll.each.len();
+        let (mut hits, mut crits, mut armor) = (0, 0, 0);
+        let mut parts = Vec::new();
+        for (i, (&die, total)) in roll.each.iter().zip(roll.totals()).enumerate() {
+            let total = i64::from(total);
+            let line = format!("{hero} — {} ({}-я): {total}", roll.label, i + 1);
+            self.note_combat_roll(CombatRollKind::Attack, hero, target, total, &line);
+            let (hit, ac) = self.attack_hits(target, total, Some(die))?;
+            armor = ac;
+            let crit = die == 20 || (hit && i64::from(die) >= threshold);
+            hits += usize::from(hit);
+            crits += usize::from(crit);
+            let mark = match (hit, crit) {
+                (true, true) if die == 20 => "попадание, натуральная 20 — крит".to_string(),
+                (true, true) => format!(
+                    "попадание, на кубе {die} — крит ({})",
+                    source.clone().unwrap_or_default()
+                ),
+                (true, false) => "попадание".to_string(),
+                _ => "промах".to_string(),
+            };
+            let text = format!(
+                "Атака {hero} по цели {target} ({}-я): {total} против КД {ac} — {mark}",
+                i + 1
+            );
+            self.note_attack_outcome(hero, target, hit, &text);
+            parts.push(format!("{}-я: {total} — {mark}", i + 1));
+        }
+        self.hero_last_attack = Some((self.master_turn, crits > 0));
+        let mut text = format!(
+            "Атаки {hero} по цели {target} (КД {armor}), бросков {count}: {}",
+            parts.join("; ")
+        );
+        if hits == 0 {
+            text.push_str(" — все мимо: урон не бросается");
+        } else {
+            text.push_str(&format!(" — попаданий {hits} из {count}: урон — только за попавшие"));
+            if crits > 0 {
+                text.push_str(&format!(" (у крита — {crits} — кубы урона вдвое)"));
+            }
+        }
+        Some(text)
+    }
+
     fn hero_crit_threshold(&self, hero_id: &str, label: &str) -> (i64, Option<String>) {
         let Ok(c) = self.character(hero_id) else { return (20, None) };
         let name = label.split_once(':').map_or(label, |(_, rest)| rest);
@@ -1902,6 +1961,23 @@ mod tests {
         hero_roll(&mut s, "атака: Мистический заряд (луч 2) → Арбалетчик", true, 19, 5);
         let note = s.apply_hero_roll().unwrap();
         assert!(note.contains("крит (Великий Окуляр)"), "{note}");
+        // Три луча одним броском: каждый по своему кубу (КД 10, +5).
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        let roll = crate::session::PlayerRoll {
+            label: "атака: Мистический заряд".into(),
+            dice: vec![19, 11, 2],
+            each: vec![19, 11, 2],
+            modifier: 5,
+            d20: true,
+            ..Default::default()
+        };
+        s.set_turn_ask(crate::session::TurnAsk { roll: Some(roll), ..Default::default() });
+        let note = s.apply_hero_roll().unwrap();
+        assert!(note.contains("1-я: 24 — попадание, на кубе 19 — крит (Великий Окуляр)"), "{note}");
+        assert!(note.contains("2-я: 16 — попадание;"), "{note}");
+        assert!(note.contains("3-я: 7 — промах"), "{note}");
+        assert!(note.contains("попаданий 2 из 3"), "{note}");
+        assert!(!s.hero_attack_not_crit());
     }
 
     #[test]
