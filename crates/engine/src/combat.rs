@@ -110,6 +110,10 @@ pub struct Fighter {
     /// Опыт за противника по бестиарию (подсказка для пометки опыта).
     #[cfg_attr(feature = "serde", serde(default))]
     pub xp: u32,
+    /// Модификатор инициативы (ЛОВ из бестиария): инициативу, которую бросает движок, он
+    /// прибавляет (0.11.2: бросалась голая d20).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub initiative_bonus: i32,
 }
 
 impl Fighter {
@@ -154,6 +158,8 @@ pub struct NewFighter {
     pub hidden: bool,
     pub notes: String,
     pub xp: u32,
+    /// Модификатор инициативы (ЛОВ из бестиария).
+    pub initiative_bonus: i32,
 }
 
 /// Кого участник атаковал последним (урон без цели привязывается к ней).
@@ -433,7 +439,7 @@ impl Session {
                 let mut line = format!("Инициатива {hero}: {total} — записана в очередь боя");
                 if !foes.is_empty() {
                     line.push_str(&format!(
-                        "; инициатива остальных брошена движком (d20 без модификатора): {} — \
+                        "; инициатива остальных брошена движком (d20 + ЛОВ из бестиария): {} — \
 не перебрасывай, ходы по очереди [ИНИЦИАТИВА БОЯ]",
                         foes.join(", ")
                     ));
@@ -553,26 +559,27 @@ impl Session {
     }
 
     /// Инициатива участников боя, у которых её нет, когда герой уже бросил свою (0.11.2: мастер
-    /// назвал очередь «11, 3» без бросков). d20 без модификатора: ЛОВ противников движок не
-    /// знает; застигнутый врасплох — с помехой, скрытый — с преимуществом. Строки «имя — N».
+    /// назвал очередь «11, 3» без бросков). d20 + модификатор ЛОВ из бестиария (без статблока —
+    /// 0); застигнутый врасплох — с помехой, скрытый — с преимуществом. Строки «имя — N».
     fn roll_missing_initiative(&mut self) -> Vec<String> {
         let Some(combat) = self.combat.as_ref() else { return Vec::new() };
-        let missing: Vec<(String, bool, bool)> = combat
+        let missing: Vec<(String, bool, bool, i32)> = combat
             .fighters
             .iter()
             .filter(|f| f.status == FighterStatus::Active && f.party_id.is_empty())
             .filter(|f| self.initiative_of(&f.name).is_none())
-            .map(|f| (f.name.clone(), f.surprised, f.hidden))
+            .map(|f| (f.name.clone(), f.surprised, f.hidden, f.initiative_bonus))
             .collect();
         let mut out = Vec::new();
-        for (name, surprised, hidden) in missing {
+        for (name, surprised, hidden, bonus) in missing {
             let mut d20 = || i64::from(crate::rng::DiceRng::roll_die(&mut self.rng, 20));
             let (a, b) = (d20(), d20());
-            let value = match (surprised, hidden) {
+            let die = match (surprised, hidden) {
                 (true, false) => a.min(b),
                 (false, true) => a.max(b),
                 _ => a,
             };
+            let value = die + i64::from(bonus);
             self.note_initiative(&name, value);
             if let Some(c) = self.combat.as_mut() {
                 c.push_log(format!("{name} — инициатива: {value} (брошена движком)"));
@@ -844,6 +851,7 @@ impl Session {
             hidden: f.hidden,
             notes: f.notes,
             xp: f.xp,
+            initiative_bonus: f.initiative_bonus,
             ..Fighter::default()
         };
         // Участник уже есть (открыт броском инициативы) — дополняется числами.
@@ -1556,6 +1564,19 @@ mod tests {
         assert!(s.battle_unrewarded());
         assert!(s.chronicle().iter().any(|n| n.text.contains("Нелла")));
         assert!(s.notes.iter().any(|n| n.title.starts_with("Бой:") && n.text.contains("Итог")));
+    }
+
+    #[test]
+    fn engine_initiative_adds_the_dex_modifier() {
+        let mut s = session();
+        let hero = hero_name(&s);
+        let quick = NewFighter { initiative_bonus: 30, ..foe("Ловкач", 9) };
+        s.start_combat(vec![quick], false, &[]).unwrap();
+        hero_roll(&mut s, "Инициатива", true, 10, 0);
+        s.apply_hero_roll();
+        assert!(s.initiative_of(&hero).is_some());
+        let rolled = s.initiative_of("Ловкач").expect("движок бросил инициативу");
+        assert!(rolled >= 31, "d20 + 30, а не голая d20: {rolled}");
     }
 
     #[test]

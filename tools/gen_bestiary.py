@@ -33,8 +33,8 @@ def build():
     lines = [
         "// Создано tools/gen_bestiary.py из data/rules/monsters.json (SRD 5.2.1, CC-BY-4.0). Не править вручную.",
         "",
-        "/// id, имя, КД, хиты, опыт, ПО, атаки.",
-        "pub(crate) const BESTIARY: &[(&str, &str, i32, u32, u32, &str, &str)] = &[",
+        "/// id, имя, КД, хиты, опыт, ПО, атаки, модификатор ЛОВ (инициатива), спасброски.",
+        "pub(crate) const BESTIARY: &[(&str, &str, i32, u32, u32, &str, &str, i32, &str)] = &[",
     ]
     for key in sorted(records):
         m = records[key]
@@ -48,9 +48,16 @@ def build():
             name, desc = a.get("name"), a.get("desc")
             if name and desc:
                 attacks.append(f"{name}: {desc[:110]}")
+        # Модификаторы характеристик и спасбросков (0.11.2: инициатива противников, которую
+        # бросает движок, была без модификатора ЛОВ).
+        abil = m.get("abilities") or {}
+        mod = lambda k: (int(abil.get(k, 10)) - 10) // 2
+        prof = {p["id"]: int(p["value"]) for p in (m.get("proficiencies") or []) if "id" in p}
+        names = (("str", "СИЛ"), ("dex", "ЛОВ"), ("con", "ТЕЛ"), ("int", "ИНТ"), ("wis", "МДР"), ("cha", "ХАР"))
+        saves = " · ".join(f"{ru} {prof.get('saving-throw-' + k, mod(k)):+d}" for k, ru in names)
         lines.append(
             f'    ("{esc(m["id"])}", "{esc(m["name"])}", {ac}, {hp}, {int(m.get("xp") or 0)}, '
-            f'"{cr_text(m.get("cr"))}", "{esc("; ".join(attacks))}"),'
+            f'"{cr_text(m.get("cr"))}", "{esc("; ".join(attacks))}", {mod("dex")}, "{saves}"),'
         )
     lines.append("];")
     return "\n".join(lines) + "\n"

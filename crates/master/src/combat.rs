@@ -26,10 +26,14 @@ pub(crate) struct Statblock {
     pub xp: u32,
     pub cr: &'static str,
     pub attacks: &'static str,
+    /// Модификатор ЛОВ — инициатива.
+    pub dex: i32,
+    /// Спасброски: «СИЛ +0 · ЛОВ +1 · …».
+    pub saves: &'static str,
 }
 
 fn statblocks() -> impl Iterator<Item = Statblock> {
-    generated::BESTIARY.iter().map(|&(id, name, ac, hp, xp, cr, attacks)| Statblock {
+    generated::BESTIARY.iter().map(|&(id, name, ac, hp, xp, cr, attacks, dex, saves)| Statblock {
         id,
         name,
         ac,
@@ -37,6 +41,8 @@ fn statblocks() -> impl Iterator<Item = Statblock> {
         xp,
         cr,
         attacks,
+        dex,
+        saves,
     })
 }
 
@@ -187,7 +193,11 @@ fn fighters(session: &Session, list: &Value) -> Result<Vec<NewFighter>, String> 
             f.hp_max = Some(hp.unwrap_or(s.hp));
             f.xp = s.xp;
             f.source = format!("бестиарий: {}", s.name);
-            f.notes = format!("{} (ПО {}, {} ПО)", s.attacks, s.cr, s.xp);
+            f.initiative_bonus = s.dex;
+            f.notes = format!(
+                "{} Инициатива {:+}; спасброски: {} (ПО {}, опыт {})",
+                s.attacks, s.dex, s.saves, s.cr, s.xp
+            );
             if f.role.is_empty() {
                 f.role = s.name.to_string();
             }
