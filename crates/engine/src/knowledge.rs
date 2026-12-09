@@ -340,6 +340,45 @@ fn looks_like_persona(parts: &[&str]) -> bool {
 
 /// Имя или название встречается в тексте в любом падеже: каждое слово названия от трёх
 /// букв (без окончания) начинает какое-то слово текста.
+/// «Завтра», «сегодня», «вчера», «послезавтра» в записи — с номером дня (0.11.2, Haiku: запись
+/// «приходи завтра утром» на следующий день прочитал как ещё не наступившее «завтра»): «завтра
+/// (День 19)». Слово, за которым номер дня уже стоит, не трогается.
+pub fn dated(text: &str, day: u32) -> String {
+    const WORDS: [(&str, i64); 4] =
+        [("послезавтра", 2), ("завтра", 1), ("сегодня", 0), ("вчера", -1)];
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut i = 0;
+    while i < text.len() {
+        let rest = &text[i..];
+        let after_letter = text[..i].chars().next_back().is_some_and(char::is_alphabetic);
+        let head: String = rest.chars().take(11).collect::<String>().to_lowercase();
+        let found = WORDS.iter().filter(|_| !after_letter).find_map(|(word, shift)| {
+            if !head.starts_with(word) {
+                return None;
+            }
+            let len = rest.char_indices().nth(word.chars().count()).map_or(rest.len(), |(b, _)| b);
+            let next_letter = rest[len..].chars().next().is_some_and(char::is_alphabetic);
+            (!next_letter).then_some((len, *shift))
+        });
+        match found {
+            Some((len, shift)) => {
+                out.push_str(&rest[..len]);
+                let target = i64::from(day) + shift;
+                if !rest[len..].trim_start().starts_with("(День") && target >= 1 {
+                    out.push_str(&format!(" (День {target})"));
+                }
+                i += len;
+            }
+            None => {
+                let c = rest.chars().next().unwrap_or(' ');
+                out.push(c);
+                i += c.len_utf8().max(1);
+            }
+        }
+    }
+    out
+}
+
 pub fn name_in_text(title: &str, text: &str) -> bool {
     let words: Vec<String> = fold(text)
         .split(|c: char| !c.is_alphanumeric())
@@ -649,7 +688,8 @@ impl Session {
     pub fn create_note(&mut self, new: NewNote) -> Result<u64, EngineError> {
         let layer = new.layer;
         let result = (|| {
-            let (title, text) = (new.title.trim(), new.text.trim());
+            let dated_text = dated(new.text.trim(), self.scene.day);
+            let (title, text) = (new.title.trim(), dated_text.as_str());
             if title.is_empty() && text.is_empty() {
                 return Err(EngineError::EmptyNote);
             }
@@ -891,6 +931,7 @@ impl Session {
         draft: CardDraft,
         by_player: bool,
     ) -> Result<String, EngineError> {
+        let draft = self.dated_draft(draft);
         let result = (|| {
             let title = draft.title.as_deref().map(str::trim).unwrap_or_default().to_string();
             if title.is_empty() {
@@ -1074,7 +1115,35 @@ impl Session {
     }
 
     /// Правка карточки, созданной по ходу игры.
+    /// Текст карточки и хода цели — с номерами дней у «завтра», «сегодня», «вчера».
+    fn dated_draft(&self, mut draft: CardDraft) -> CardDraft {
+        let day = self.scene.day;
+        let fix = |t: &mut Option<String>| {
+            if let Some(v) = t.as_mut() {
+                *v = dated(v, day);
+            }
+        };
+        fix(&mut draft.summary);
+        fix(&mut draft.text);
+        if let Some(goal) = draft.goal.as_mut() {
+            fix(&mut goal.log);
+            fix(&mut goal.add_step);
+            if let Some(steps) = goal.steps.as_mut() {
+                for step in steps.iter_mut() {
+                    *step = dated(step, day);
+                }
+            }
+        }
+        if let Some(facts) = draft.facts.as_mut() {
+            for fact in facts.iter_mut() {
+                fact.value = dated(&fact.value, day);
+            }
+        }
+        draft
+    }
+
     pub fn update_card(&mut self, id: &str, draft: CardDraft) -> Result<(), EngineError> {
+        let draft = self.dated_draft(draft);
         if !self.custom_cards.iter().any(|c| c.id == id) {
             if let Some(card) = self.kb_cards.iter().find(|c| c.id == id).cloned() {
                 return self.add_to_builtin(&card, draft);
@@ -1477,8 +1546,9 @@ impl Session {
 
     /// Записать или обновить пересказ дня в хронике (слой игрока: его видно и можно править).
     pub fn write_chronicle(&mut self, day: u32, text: &str) -> Result<u64, EngineError> {
+        let dated_text = dated(text.trim(), day);
         let result = (|| {
-            let text = text.trim();
+            let text = dated_text.as_str();
             if text.is_empty() {
                 return Err(EngineError::EmptyNote);
             }
@@ -1627,6 +1697,26 @@ fn unlinked_note(card: Option<&str>) -> String {
 mod tests {
     use super::*;
     use crate::rng::Xoshiro256;
+
+    #[test]
+    fn relative_days_get_numbers() {
+        assert_eq!(dated("Приходи завтра утром.", 18), "Приходи завтра (День 19) утром.");
+        assert_eq!(
+            dated("Сегодня тихо, вчера был бой", 5),
+            "Сегодня (День 5) тихо, вчера (День 4) был бой"
+        );
+        assert_eq!(
+            dated("послезавтра, завтрашний, позавчера", 3),
+            "послезавтра (День 5), завтрашний, позавчера"
+        );
+        assert_eq!(dated("завтра (День 9)", 8), "завтра (День 9)");
+        assert_eq!(dated("вчера", 1), "вчера");
+        let mut s = session();
+        let day = s.scene().day;
+        let id = s.add_note(NoteLayer::Player, "Встреча", "Сержант ждёт завтра.").unwrap();
+        let note = s.notes().iter().find(|n| n.id == id).unwrap();
+        assert!(note.text.contains(&format!("завтра (День {})", day + 1)), "{}", note.text);
+    }
 
     #[test]
     fn note_with_unknown_card_is_saved_without_link() {
