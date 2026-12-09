@@ -1182,7 +1182,7 @@ pub fn update_request(
 - item: {{"cmd":"item","character":"id","add":"Название","quantity":1}} / "remove" / "move","to"
 - treasury: {{"cmd":"treasury","asset":"gp","location":"id места","quantity":-80,"reason":"..."}}; transfer: {{"cmd":"transfer","asset":"gp","quantity":N,"from":"id","to":"id","reason":"..."}}
 - scene: {{"cmd":"scene","time":"вечер","location":"..."}} ("day" — только вперёд, если рассказ прямо говорит о новом дне); move: {{"cmd":"move","character":"id","location":"...","task":"поручение спутника, если он ушёл с заданием"}} (задание выполнено — "done":true)
-- rest: {{"cmd":"rest","kind":"short"|"long"}} — только если в рассказе отряд отдыхает по заявке игрока; long — ночной сон, не чаще раза в сутки (днём — short).
+- rest: {{"cmd":"rest","kind":"short"|"long"}} — только если в рассказе отряд отдыхает по заявке игрока; long — сон 8 часов (ночью или днём после бессонной ночи), не раньше чем через 16 ч после прошлого; час передышки — short.
 - note: {{"cmd":"note","layer":"player","title":"...","text":"...","card":"id"}} — что герой узнал или решил; "layer":"master" — только скрытая от героя правда: "kind" secret (тайна), plan (план NPC), timer (событие на день, с "due_day").
 - chronicle: {{"cmd":"chronicle","day":N,"text":"5–10 предложений о дне"}}
 - card: {{"cmd":"card","card":"id","status":"done"}}; new_card: {{"cmd":"new_card","layer":"player","section":"known","title":"Имя NPC","summary":"кто он и что о нём знает герой"}}; правка: {{"cmd":"edit_card","card":"id","summary":"..."}}

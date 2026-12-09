@@ -205,6 +205,12 @@ fn protocol_line(line: &str) -> Option<String> {
     if ["expect_roll", "roll_total", "xp_note"].iter().any(|c| t.starts_with(c)) {
         return None;
     }
+    // Строки «🎲 …» под ответом пишет движок; мастер подражал им («🎲 Истощение: Брам получил
+    // 1 уровень…», 0.11.2, Haiku) — из рассказа. «🎲 Бросок:» убирает интерфейс, когда ставит
+    // строку движка (по ней же движок узнаёт просьбу бросить).
+    if t.starts_with('🎲') && !t.starts_with("🎲 Бросок") {
+        return None;
+    }
     // Одинокая ограда блока команд (0.11.2, Haiku: «```» после команды без начала блока).
     if t.starts_with("```") && t[3..].chars().all(|c| c.is_ascii_alphabetic()) {
         return None;
@@ -226,7 +232,15 @@ fn is_empty_aside(line: &str) -> bool {
     let inner: String =
         inner.to_lowercase().chars().filter(|c| c.is_alphabetic() || *c == ' ').collect();
     let inner = inner.split_whitespace().collect::<Vec<_>>().join(" ");
-    matches!(inner.as_str(), "нет" | "вне игры нет" | "вопросов нет" | "вне игры вопросов нет")
+    // «((Это по вопросу вне игры.))» посреди игрового хода (0.11.2, Haiku) — тоже пустая.
+    matches!(
+        inner.as_str(),
+        "нет"
+            | "вне игры нет"
+            | "вопросов нет"
+            | "вне игры вопросов нет"
+            | "это по вопросу вне игры"
+    )
 }
 
 /// HTML в рассказе (лог 22.11: «<br>»): переносы — переводом строки, прочие теги — прочь.
@@ -1978,6 +1992,7 @@ mod tests {
         assert_eq!(protocol_line("***"), None);
         assert_eq!(protocol_line("expect_roll Внимательность: проверь, заметил ли Брам"), None);
         assert_eq!(protocol_line("```"), None);
+        assert_eq!(protocol_line("🎲 Истощение: Брам получил 1 уровень истощения"), None);
         assert_eq!(
             protocol_line("roll [[1d20+2 | атака: Волк]]").as_deref(),
             Some("[[1d20+2 | атака: Волк]]")
