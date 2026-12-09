@@ -143,6 +143,7 @@ import {
 import { loadTtsSettings, ttsPlayer, type TtsSettings } from "./lib/tts";
 import { loadMusicSettings, moodForScene, musicPlayer, type MusicSettings } from "./lib/music";
 import type { DieId, RollResult, TrayRoll } from "./lib/rolls";
+import { bareRollLines, bareRollNote } from "./lib/rolls";
 import { APP_NAME } from "./lib/appName";
 
 const MAX_ROLLS = 200;
@@ -365,6 +366,17 @@ export default function App() {
 
   const ttsError = useCallback((text: string) => addMessage("system", text), [addMessage]);
 
+  /** Строки бросков без кубов в ответе мастера: ход переспрашивается один раз (0.11.3). */
+  const bareRolls = useRef<{ playerId: number; note: string } | null>(null);
+  const bareRetried = useRef(-1);
+  const retryRef = useRef<(note?: string) => void>(() => undefined);
+  /** Ответ мастера с голыми строками бросков — запомнить, повтор после конца хода. */
+  const noteBareRolls = (playerId: number, raw: string) => {
+    const lines = bareRollLines(raw);
+    if (lines.length === 0 || bareRetried.current === playerId) return;
+    bareRolls.current = { playerId, note: bareRollNote(lines) };
+    devLog.add("warning", `Броски без кубов: ${lines.join(" · ")}`);
+  };
   const afterMasterTurn = useCallback(() => {
     // Мастер объявил бросок — лоток набирает кубы (очередь), кнопка кубов отмечена.
     expectedRoll()
@@ -395,6 +407,13 @@ export default function App() {
       if (next >= AUTOSAVE_EVERY) autosave();
       return next;
     });
+    // Мастер написал строки бросков без кубов — переспросить ход один раз (решение владельца).
+    const bare = bareRolls.current;
+    if (bare) {
+      bareRolls.current = null;
+      bareRetried.current = bare.playerId;
+      setTimeout(() => retryRef.current(bare.note), 0);
+    }
   }, [autosave]);
 
   const refresh = useCallback(async () => {
@@ -773,6 +792,7 @@ export default function App() {
         logMasterRolls(reply.rolls);
         logPlayerRoll();
         recordTurn(message.id, { ...reply, model: `${reply.model} · ${size}` });
+        noteBareRolls(playerMessage.id, reply.raw[0] ?? "");
         // Экономия: мастер пометил ход как разговор без изменений — второй запрос не нужен.
         if (!reply.pending_update || (reply.no_changes && skipEmptyUpdate())) {
           if (reply.no_changes) devLog.add("engine", "Ход без изменений — второй шаг пропущен");
@@ -991,6 +1011,7 @@ export default function App() {
           logMasterRolls(rolled);
           logPlayerRoll();
           recordTurn(reply.id, { ...turn, rolls: rolled, raw, model: `${tierName} · ${size}` });
+          noteBareRolls(playerMessage.id, raw[0] ?? "");
           afterMasterTurn();
           return;
         }
@@ -1131,23 +1152,28 @@ export default function App() {
 
   /** Повтор хода: отменяет действия мастера и шлёт последнюю заявку игрока заново.
    *  Нужен, когда мастер прислал пустой или оборванный рассказ. */
-  function retryTurn() {
+  function retryTurn(note?: string) {
     const last = [...messages].reverse().find((m) => m.author === "player" && !m.hidden);
     if (!last) return;
     undoMasterTurn()
       .then(async (actions) => {
-        if (actions.length > 0) {
+        if (note) {
+          addMessage("engine", "Мастер записал броски без кубов — ход переспрошен, чтобы рассказ сошёлся с движком");
+        } else if (actions.length > 0) {
           addMessage("engine", `Отменены действия мастера (${actions.length}) — спрашиваю заново`);
         }
         await refresh();
         setMessages((prev) => prev.filter((m) => m.author !== "master" || m.id < last.id));
-        request(last);
+        // Пометка — только в запросе мастеру, в чате заявка прежняя.
+        request(note ? { ...last, text: `${last.text}\n${note}` } : last);
       })
       .catch((e: unknown) => {
         addMessage("system", errorText(e));
         refresh().catch(() => undefined);
       });
   }
+
+  retryRef.current = retryTurn;
 
   function undoMaster() {
     undoMasterTurn()
@@ -1593,7 +1619,7 @@ export default function App() {
             }}
             undo={undo}
             onUndo={undoMaster}
-            onRetryTurn={retryTurn}
+            onRetryTurn={() => retryTurn()}
             onSpeak={speak}
             onSpeakLive={(text) => void ttsPlayer.playLive(LIVE_ID, "Мастер пишет…", text, tts)}
             floating={tts.floating ?? "last"}
