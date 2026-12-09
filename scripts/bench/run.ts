@@ -261,7 +261,9 @@ async function runCase(c: Case, run: number): Promise<Result> {
     const attackLines = rolled.map((r) => r.line).filter((l) => / — атака: /.test(l));
     result.attacks = attackLines.length;
     const damageLines = rolled.map((r) => r.line).filter((l) => / — урон/.test(l));
-    for (const l of attackLines.filter((l) => /попадание/.test(l))) {
+    // Готовая атака (0.12.0) несёт урон в себе — её не считаем.
+    const pooledAttacks = rolled.filter((r) => r.what !== "готовая атака").map((r) => r.line).filter((l) => / — атака: /.test(l));
+    for (const l of pooledAttacks.filter((l) => /попадание/.test(l))) {
       const actor = l.split(" — ")[0] ?? "";
       if (!damageLines.some((d) => d.startsWith(`${actor} — `))) result.hitsWithoutDamage.push(l);
     }
@@ -269,7 +271,7 @@ async function runCase(c: Case, run: number): Promise<Result> {
     for (const f of combatFighters(engine)) {
       if (f.status !== "active" || f.side === "party") continue;
       const mine = attackLines.filter((l) => l.startsWith(`${f.name} — `)).length;
-      const any = rolled.some((r) => r.line.startsWith(`${f.name} — `));
+      const any = rolled.some((r) => r.line.startsWith(`${f.name} — `)) || turn.text.includes(`${f.name}: ждёт`);
       if (!any && turn.text.includes(f.name.split(" ")[0] ?? f.name)) result.silentFighters.push(f.name);
       const need = perTurn(f.notes);
       if (mine > 0 && mine < need) result.shortMultiattack.push(`${f.name}: ${mine} из ${need}`);
