@@ -1140,6 +1140,18 @@ impl Session {
             .join(", ");
         let place = combat.location.clone();
         let xp: u32 = combat.fighters.iter().filter(|f| f.side == Side::Foe).map(|f| f.xp).sum();
+        // Сдавшиеся и оглушённые противники — пленники для мастера (0.11.2, Haiku забыл, кто
+        // где лежит и куда их увели).
+        let captives: Vec<(String, &str)> = combat
+            .fighters
+            .iter()
+            .filter(|f| f.side == Side::Foe)
+            .filter_map(|f| match f.status {
+                FighterStatus::Surrendered => Some((f.name.clone(), "сдался")),
+                FighterStatus::Down => Some((f.name.clone(), "без сознания, жив")),
+                _ => None,
+            })
+            .collect();
         self.write_combat_note(Some(&outcome));
         // Хроника дня: строка о бое дописывается к пересказу (мастер потом может его переписать).
         let line = format!("Бой ({place}) с: {foes}. Итог: {outcome}.");
@@ -1165,6 +1177,21 @@ impl Session {
         self.battle_unrewarded_turns = 0;
         self.combat_xp_hint = xp;
         self.combat_xp_label = format!("Бой ({place}) с: {foes}");
+        for (name, how) in captives {
+            let draft = crate::knowledge::CardDraft {
+                layer: Some("master".into()),
+                section: Some("prisoners".into()),
+                title: Some(name),
+                summary: Some(format!("{how} в бою ({place}, День {today})")),
+                facts: Some(vec![crate::knowledge::CardFact {
+                    label: "Где".into(),
+                    value: place.clone(),
+                }]),
+                status: Some("prisoner".into()),
+                ..Default::default()
+            };
+            let _ = self.create_card(draft, false);
+        }
         let summary = format!("Бой окончен: {outcome}");
         self.log(summary.clone());
         Ok(summary)
@@ -1529,6 +1556,20 @@ mod tests {
         assert!(s.battle_unrewarded());
         assert!(s.chronicle().iter().any(|n| n.text.contains("Нелла")));
         assert!(s.notes.iter().any(|n| n.title.starts_with("Бой:") && n.text.contains("Итог")));
+    }
+
+    #[test]
+    fn surrendered_and_downed_foes_become_prisoners() {
+        let mut s = session();
+        s.start_combat(vec![foe("Вор", 9), foe("Громила", 20), foe("Лучник", 8)], false, &[])
+            .unwrap();
+        s.set_fighter("Вор", FighterStatus::Surrendered).unwrap();
+        s.set_fighter("Громила", FighterStatus::Down).unwrap();
+        s.set_fighter("Лучник", FighterStatus::Fled).unwrap();
+        s.end_combat("победа", None).unwrap();
+        let names: Vec<&str> = s.prisoners().iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(names, vec!["Вор", "Громила"]);
+        assert!(s.prisoners()[0].summary.contains("сдался"), "{}", s.prisoners()[0].summary);
     }
 
     #[test]

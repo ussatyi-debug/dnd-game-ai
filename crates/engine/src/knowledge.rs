@@ -917,6 +917,14 @@ impl Session {
         self.logged(result, Clone::clone, || format!("карточка «{card}»")).map(|_| ())
     }
 
+    /// Пленники отряда: карточки мастера «Пленники» со статусом «prisoner» (0.11.2).
+    pub fn prisoners(&self) -> Vec<&CustomCard> {
+        self.custom_cards
+            .iter()
+            .filter(|c| c.section == "prisoners" && c.status.as_deref() == Some("prisoner"))
+            .collect()
+    }
+
     pub fn custom_cards(&self) -> &[CustomCard] {
         &self.custom_cards
     }

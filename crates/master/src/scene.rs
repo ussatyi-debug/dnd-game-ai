@@ -698,6 +698,22 @@ fn turn_message(
         block(&mut out, "ИЗМЕНЕНИЯ С НАЧАЛА СЦЕНЫ", &changed);
     }
     block(&mut out, "ЖУРНАЛ ДВИЖКА", session.engine_log());
+    // Пленники отряда — каждый ход (0.11.2, Haiku путал, кто где лежит и куда их увели).
+    let prisoners: Vec<String> = session
+        .prisoners()
+        .iter()
+        .rev()
+        .take(8)
+        .map(|c| {
+            let place = c
+                .facts
+                .iter()
+                .find(|f| f.label == "Где")
+                .map_or(String::new(), |f| format!("; где: {}", f.value));
+            format!("{} [{}]: {}{place}", c.title, c.id, c.summary)
+        })
+        .collect();
+    block(&mut out, "ПЛЕННИКИ", &prisoners);
     let due: Vec<String> = session
         .due_notes()
         .iter()
