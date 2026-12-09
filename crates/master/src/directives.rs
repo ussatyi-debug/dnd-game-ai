@@ -449,28 +449,6 @@ pub fn narration_parts(text: &str) -> (String, String, bool) {
     (clean_reply(&prose), written, no_changes && lines.is_empty())
 }
 
-/// Реплики героя с меткой голоса («> — [Брам, м] …») убираются из рассказа: слова героя пишет
-/// игрок (0.11.2, Haiku говорил за Брама почти в каждом ходу, вопреки кодексу).
-pub fn without_hero_lines(session: &Session, text: &str) -> String {
-    let hero_line = |line: &str| {
-        let t = line.trim_start().trim_start_matches('>').trim_start();
-        let t = t.trim_start_matches(['—', '-', '–']).trim_start();
-        let Some(rest) = t.strip_prefix('[') else { return false };
-        let Some((tag, _)) = rest.split_once(']') else { return false };
-        let name = tag.split(',').next().unwrap_or("").trim();
-        crate::rolls::is_hero(session, name)
-    };
-    if !text.lines().any(hero_line) {
-        return text.to_string();
-    }
-    let kept: Vec<&str> = text.lines().filter(|l| !hero_line(l)).collect();
-    let mut out = kept.join("\n");
-    while out.contains("\n\n\n") {
-        out = out.replace("\n\n\n", "\n\n");
-    }
-    out.trim().to_string()
-}
-
 /// Двухшаговый ход: бросок игрока (`expect_roll`), объявленный в рассказе, движок объявляет
 /// сразу, не дожидаясь второго шага (0.11.2, Haiku: рассказ просил атаку молотом и прислал
 /// expect_roll, второй шаг вернул пустой список — игрок не знал, что бросать). Команда второго
@@ -1257,11 +1235,7 @@ pub fn apply_directives(session: &mut Session, reply: &str) -> MasterTurn {
         .map(|a| a.summary.clone())
         .collect();
     session.commit_master_turn(before, summaries);
-    MasterTurn {
-        text: without_hero_lines(session, &clean_reply(&text)),
-        actions,
-        fabricated: Vec::new(),
-    }
+    MasterTurn { text: clean_reply(&text), actions, fabricated: Vec::new() }
 }
 
 /// Команды, которые вне игры двигают мир: отдых, бой, найм, покупка, заклинание, переписывание
@@ -1547,17 +1521,6 @@ mod tests {
 
     fn session() -> Session {
         Session::demo(Xoshiro256::from_seed(5))
-    }
-
-    #[test]
-    fn hero_voice_lines_are_dropped() {
-        let s = session();
-        let (_, name) = crate::rolls::hero(&s).unwrap();
-        let first = name.split_whitespace().next().unwrap();
-        let text =
-            format!("Вор пятится.\n\n> — [{first}, м] Стой!\n\n> — [Вор, м] Не бей!\n\nТишина.");
-        let out = without_hero_lines(&s, &text);
-        assert_eq!(out, "Вор пятится.\n\n> — [Вор, м] Не бей!\n\nТишина.");
     }
 
     #[test]
