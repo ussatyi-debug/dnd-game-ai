@@ -223,10 +223,14 @@ async function loadEntries(kind: SrdKind): Promise<Entry[]> {
     }));
   }
   const phbSubclasses = await records<Subclass>(subclassesUrl);
-  return [...srdSubclasses(), ...phbSubclasses].map((s) => ({
+  const all = [...srdSubclasses(), ...phbSubclasses];
+  // Подклассы — по классам (классы по алфавиту), внутри класса — по названию (0.11.3, владелец).
+  const classes = [...new Set(all.map((s) => CLASS_NAMES[s.class] ?? s.class))].sort((a, b) => a.localeCompare(b, "ru"));
+  return all.map((s) => ({
     id: s.id,
     name: s.book === "legacy" ? `${s.name} (подкласс кампании)` : s.name,
     sub: CLASS_NAMES[s.class] ?? s.class,
+    order: classes.indexOf(CLASS_NAMES[s.class] ?? s.class),
     data: s,
   }));
 }
