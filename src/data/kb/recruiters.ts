@@ -203,10 +203,11 @@ export function recruitersFor(alignment: string, location: string, day: number):
 /** Вербовщик для начала кампании: случайный из лучших. */
 export function pickRecruiter(alignment: string, location: string, day: number): Recruiter | null {
   const list = recruitersFor(alignment, location, day);
-  if (list.length === 0) return null;
-  const top = fit(list[0], alignment) + (list[0].places.length ? 1 : 0);
-  const best = list.filter((r) => fit(r, alignment) + (r.places.length ? 1 : 0) >= top - 1);
-  return best[Math.floor(Math.random() * best.length)];
+  const first = list[0];
+  if (!first) return null;
+  const score = (r: Recruiter) => fit(r, alignment) + (r.places.length ? 1 : 0);
+  const best = list.filter((r) => score(r) >= score(first) - 1);
+  return best[Math.floor(Math.random() * best.length)] ?? first;
 }
 
 /** Места начала по предыстории, отсортированные под мировоззрение: где есть свой вербовщик — выше. */
