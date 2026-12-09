@@ -374,15 +374,20 @@ export default function App() {
   const retryRef = useRef<(note?: string) => void>(() => undefined);
   /** Ответ мастера с голыми строками бросков — запомнить, повтор после конца хода. */
   /** Бойцы с готовыми атаками не сходили, а ход дошёл до героя (пак 0.12.0) — переспросить ход один
-   *  раз (решение владельца 10.12.2026). Повтор из-за голых строк в том же ходу важнее. */
+   *  раз (решение владельца 10.12.2026). Заметка ждёт конца хода (afterMasterTurn), как и повтор
+   *  за голые строки; оба в одном ходу — одной заявкой. */
+  const silentCheck = useRef<Promise<void> | null>(null);
   const noteSilentFighters = (playerId: number, raw: string) => {
     if (bareRetried.current === playerId) return;
-    preparedReask(raw)
+    silentCheck.current = preparedReask(raw)
       .then((note) => {
-        if (!note || bareRetried.current === playerId) return;
-        bareRetried.current = playerId;
+        if (!note) return;
         devLog.add("warning", note);
-        setTimeout(() => retryRef.current(note), 0);
+        const prev = bareRolls.current;
+        bareRolls.current = {
+          playerId,
+          note: prev && prev.playerId === playerId ? `${prev.note}\n${note}` : note,
+        };
       })
       .catch(() => undefined);
   };
@@ -422,13 +427,20 @@ export default function App() {
       if (next >= AUTOSAVE_EVERY) autosave();
       return next;
     });
-    // Мастер написал строки бросков без кубов — переспросить ход один раз (решение владельца).
-    const bare = bareRolls.current;
-    if (bare) {
-      bareRolls.current = null;
-      bareRetried.current = bare.playerId;
-      setTimeout(() => retryRef.current(bare.note), 0);
-    }
+    // Мастер написал строки бросков без кубов или пропустил ходы бойцов — переспросить ход один
+    // раз (решения владельца 10.12.2026).
+    const retryIfNeeded = () => {
+      const bare = bareRolls.current;
+      if (bare && bareRetried.current !== bare.playerId) {
+        bareRolls.current = null;
+        bareRetried.current = bare.playerId;
+        setTimeout(() => retryRef.current(bare.note), 0);
+      }
+    };
+    const pending = silentCheck.current;
+    silentCheck.current = null;
+    if (pending) void pending.then(retryIfNeeded);
+    else retryIfNeeded();
   }, [autosave]);
 
   const refresh = useCallback(async () => {
