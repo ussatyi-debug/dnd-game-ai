@@ -1036,6 +1036,8 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
     let mut rolls = Vec::new();
     let mut commands = Vec::new();
     let mut refused = Vec::new();
+    // Цели, по которым в этом ответе был крит (натуральная 20) — для второго провала лежащего.
+    let mut crits_on: Vec<String> = Vec::new();
     let asks_player = asks_player_roll(text);
     let mut rest = text;
     while let Some(start) = rest.find("[[") {
@@ -1182,6 +1184,14 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
         // Внезапность и засада по правилам 2024: застигнутый бросает с помехой, скрытый — с
         // преимуществом (по подписи или по участнику боя).
         let (mut adv, mut dis) = parsed.as_ref().map_or((false, false), |l| (l.adv, l.dis));
+        // Атака по члену отряда на 0 хитов — с преимуществом (лежит без сознания), 0.11.3.
+        if let Some(l) = parsed.as_ref().filter(|l| l.kind == CombatRollKind::Attack) {
+            let aim = target.map_or(l.target.as_str(), |t| t);
+            adv |= find_character(session, aim)
+                .ok()
+                .and_then(|id| session.character(&id).ok())
+                .is_some_and(|c| c.hit_points.current == 0 && !c.is_dead());
+        }
         if let Some(l) = parsed.as_ref().filter(|l| l.kind == CombatRollKind::Initiative) {
             if let Some(f) = session.combat().and_then(|c| c.find(&l.actor).map(|i| &c.fighters[i]))
             {
@@ -1335,6 +1345,10 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
                     hit,
                     &line,
                 );
+                // Крит по члену отряда на 0 хитов — урон за ним даст второй провал (0.11.3).
+                if hit && natural == Some(20) {
+                    crits_on.push(fold(&target_name));
+                }
             }
         }
         let missed = if damage && !target_name.is_empty() {
@@ -1354,6 +1368,41 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
         }
         if let Some(l) = parsed.as_ref().filter(|_| missed.is_none()) {
             session.note_combat_roll(l.kind, &l.actor, &target_name, total, &line);
+        }
+        // Член отряда падает на 0 или, уже лёжа, получает провал — строкой в рассказ сразу;
+        // герою — объявление спасброска от смерти (0.11.3: «Брам качнулся… ваш ход», а он на 0).
+        let lands = match &member {
+            Some(_) if hidden || missed.is_some() || (!damage && !apply_damage) => false,
+            Some(_) if apply_damage => true,
+            Some(_) => actor.as_deref().is_some_and(|a| session.attack_hit_on(&target_name, a)),
+            None => false,
+        };
+        if let (true, Some(id)) = (lands, &member) {
+            if let Ok(c) = session.character(id) {
+                let hp = c.hit_points;
+                let amount = u32::try_from(total.max(0)).unwrap_or(0);
+                let (name, kind, dead) = (c.name.clone(), c.kind, c.is_dead());
+                let crit = crits_on.contains(&fold(&name));
+                if !dead && amount > 0 && hp.current > 0 && amount >= hp.current + hp.temporary {
+                    out.push_str(&format!(" — {name} падает без сознания (0 хитов)"));
+                    if kind == dnd_engine::CharacterKind::Player {
+                        session.set_expected_roll(Some(dnd_engine::ExpectedRoll {
+                            what: "спасбросок от смерти".into(),
+                            ..Default::default()
+                        }));
+                    }
+                } else if !dead && amount > 0 && hp.current == 0 {
+                    let fails = if crit {
+                        "два провала спасброска (крит)"
+                    } else {
+                        "провал спасброска от смерти"
+                    };
+                    out.push_str(&format!(" — {name} лежит на 0 хитов: {fails}"));
+                    if crit {
+                        let _ = session.death_failure(id);
+                    }
+                }
+            }
         }
         if let (Some(id), true, false, None) = (&member, apply_damage, hidden, &missed) {
             commands.push(
@@ -1640,6 +1689,37 @@ mod tests {
         let last = s.last_turn_rolls().join("\n");
         assert!(last.contains("атака: Арбалетчик → Никис"), "{last}");
         assert!(last.contains("уже брошена"), "{last}");
+    }
+
+    #[test]
+    fn hero_falling_to_zero_is_told_and_downed_hero_is_hit_with_advantage() {
+        let mut s = session();
+        s.start_combat(
+            vec![dnd_engine::NewFighter { name: "Вор".into(), ..Default::default() }],
+            false,
+            &[],
+        )
+        .unwrap();
+        let hp = s.character("pc.nikis").unwrap().hit_points;
+        s.change_hp("pc.nikis", dnd_engine::HpChange::Damage(hp.current + hp.temporary - 1))
+            .unwrap();
+        s.deal_dice_pool(8);
+        let text =
+            "Вор бьёт [[1d20+30 | атака: Вор → Никис]], урон [[1d6+5 > pc.nikis | урон: Вор]].";
+        let turn = resolve_pool(&mut s, text, false);
+        if s.character("pc.nikis").unwrap().hit_points.current > 0 {
+            return; // натуральная 1 — промах
+        }
+        assert!(turn.text.contains("падает без сознания (0 хитов)"), "{}", turn.text);
+        assert_eq!(s.expected_roll().unwrap().what, "спасбросок от смерти");
+        // Лежащего бьют с преимуществом, урон — провал спасброска.
+        s.deal_dice_pool(8);
+        let turn = resolve_pool(&mut s, text, false);
+        assert!(turn.rolls[0].line.contains("преимущество"), "{}", turn.rolls[0].line);
+        if turn.rolls[0].line.contains("попадание") {
+            assert!(turn.text.contains("лежит на 0 хитов"), "{}", turn.text);
+            assert!(s.character("pc.nikis").unwrap().profile.death_failures >= 1);
+        }
     }
 
     #[test]

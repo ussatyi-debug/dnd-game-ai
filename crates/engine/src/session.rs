@@ -163,6 +163,8 @@ pub struct PartyMember {
     pub key_resources: Vec<ResourcePool>,
     /// Поручение спутника (зачем он ушёл из сцены).
     pub task: Option<String>,
+    /// Погиб (три провала спасбросков от смерти или слово мастера), 0.11.3.
+    pub dead: bool,
 }
 
 /// Окно «Отряд»: сцена, участники, итог казны.
@@ -1041,6 +1043,7 @@ impl Session {
                 in_scene: self.same_place(&c.location, &self.scene.location),
                 key_resources: c.resources().iter().take(3).cloned().collect(),
                 task: self.task_of(&c.id).map(|t| t.text.clone()),
+                dead: c.is_dead(),
             })
             .collect();
         PartyView {

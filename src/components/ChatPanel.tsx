@@ -50,6 +50,11 @@ interface ChatPanelProps {
   /** Курсор (выделение) в поле заявки: сюда лоток вставит бросок. */
   onCaret?: (start: number, end: number) => void;
   onSend: (text: string) => void;
+  /**
+   * Герой погиб (0.11.3, решение владельца): кампания окончена — вместо поля заявки кнопка
+   * эпилога (один раз), дальше — загрузить сохранение или начать новую кампанию из меню.
+   */
+  heroFallen?: { name: string; epilogueAsked: boolean; onEpilogue: () => void } | null;
   onStop: () => void;
   onModelChange: (model: string) => void;
   onOpenModels: () => void;
@@ -145,6 +150,7 @@ export default function ChatPanel({
   onDraftChange,
   onCaret,
   onSend,
+  heroFallen = null,
   onStop,
   onModelChange,
   onOpenModels,
@@ -631,6 +637,24 @@ export default function ChatPanel({
             🔌 Подключить мастера
           </button>
           <p className="text-xs text-muted">Мастер откроет сцену сразу после подключения модели.</p>
+        </div>
+      ) : heroFallen ? (
+        <div className="space-y-2 border-t border-edge p-3 text-center">
+          <p className="font-serif text-blood">☠ {heroFallen.name} погиб. Кампания окончена.</p>
+          {!heroFallen.epilogueAsked && (
+            <button
+              type="button"
+              disabled={thinking}
+              onClick={heroFallen.onEpilogue}
+              className="w-full rounded-md border border-gold px-4 py-2.5 text-gold hover:bg-gold/10 disabled:opacity-40"
+            >
+              Эпилог
+            </button>
+          )}
+          <p className="text-xs text-muted">
+            Загрузите сохранение или начните новую кампанию через Меню. «Отменить действия мастера» вернёт ход
+            до гибели.
+          </p>
         </div>
       ) : (
       <form onSubmit={submit} className="flex items-end gap-2 border-t border-edge p-2">

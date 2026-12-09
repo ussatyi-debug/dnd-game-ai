@@ -124,6 +124,8 @@ export interface PartyMember {
   key_resources: ResourcePool[];
   /** Поручение спутника: зачем он ушёл из сцены. */
   task?: string | null;
+  /** Погиб (три провала спасбросков от смерти или слово мастера), 0.11.3. */
+  dead?: boolean;
 }
 
 export interface PartyView {

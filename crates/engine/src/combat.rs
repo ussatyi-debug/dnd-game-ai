@@ -1165,8 +1165,15 @@ impl Session {
                 && combat.fighters[i].status == FighterStatus::Active
                 && matches!(status, FighterStatus::Down | FighterStatus::Dead);
             combat.fighters[i].status = status;
+            let party_id = combat.fighters[i].party_id.clone();
             let mut line = format!("{} — {}", combat.fighters[i].name, status.label());
             combat.push_log(line.clone());
+            // Член отряда «мёртв» по слову мастера — и в листе (0.11.3).
+            if status == FighterStatus::Dead && !party_id.is_empty() {
+                if let Ok(c) = self.character_mut(&party_id) {
+                    crate::master_ops::mark_dead(&mut c.profile);
+                }
+            }
             if fell {
                 for blessing in self.dark_ones_blessing() {
                     line.push_str(&format!("; {blessing}"));
@@ -1605,9 +1612,19 @@ impl Session {
                 line.push_str(&format!(" — игроку: «{}»", f.health_word()));
             } else if let Some(p) = self.party.iter().find(|p| p.id == f.party_id) {
                 line.push_str(&format!(", хиты {}/{}", p.hit_points.current, p.hit_points.max));
-                if p.hit_points.current == 0 {
+                if p.is_dead() {
+                    line.push_str(" — мёртв");
+                } else if p.hit_points.current == 0 && p.is_stable() {
+                    line.push_str(" — на 0 хитов, стабилен: без сознания, спасбросков нет");
+                } else if p.hit_points.current == 0 {
+                    let who = if p.kind == CharacterKind::Player {
+                        "expect_roll «спасбросок от смерти» в начале его хода"
+                    } else {
+                        "их бросает движок в начале твоего хода — не бросай и не объявляй"
+                    };
                     line.push_str(&format!(
-                        " — на 0 хитов, спасброски от смерти: {} (expect_roll «спасбросок от смерти» в начале его хода)",
+                        " — на 0 хитов, спасброски от смерти: {} ({who}); атаки по нему движок \
+бросает с преимуществом, попадание — провал спасброска, крит — два",
                         crate::master_ops::death_line(&p.profile)
                     ));
                 }
@@ -2112,10 +2129,15 @@ mod tests {
         hero_roll(&mut s, "спасбросок от смерти", true, 1, 0);
         assert!(s.apply_hero_roll().unwrap().contains("два провала"));
         assert_eq!(s.character(&id).unwrap().profile.death_failures, 2);
-        // Урон на 0 хитов — ещё провал: третий.
+        // Урон на 0 хитов — ещё провал: третий, герой мёртв (0.11.3), лечение не действует.
         s.change_hp(&id, crate::master_ops::HpChange::Damage(3)).unwrap();
         assert_eq!(s.character(&id).unwrap().profile.death_failures, 3);
-        // Лечение сбрасывает счёт.
+        assert!(s.character(&id).unwrap().is_dead());
+        assert!(s.party_view().members.iter().any(|m| m.id == id && m.dead));
+        assert!(s.change_hp(&id, crate::master_ops::HpChange::Heal(4)).is_err());
+        assert!(s.death_save(&id, 15).is_err());
+        // Воскрешение — снятие «Мёртв» мастером; лечение сбрасывает счёт.
+        s.character_mut(&id).unwrap().profile.conditions.clear();
         s.change_hp(&id, crate::master_ops::HpChange::Heal(4)).unwrap();
         assert_eq!(s.character(&id).unwrap().profile.death_failures, 0);
         // Кость хитов: тратится одна, хиты растут.
@@ -2126,6 +2148,68 @@ mod tests {
         assert!(note.contains("кость хитов"), "{note}");
         assert_eq!(s.character(&id).unwrap().profile.hit_dice[0].current, before - 1);
         assert_eq!(s.character(&id).unwrap().hit_points.current, 11);
+    }
+
+    #[test]
+    fn companion_at_zero_rolls_death_saves_and_dies_or_stabilises() {
+        let mut s = session();
+        let hero = s.party().iter().find(|c| c.kind == CharacterKind::Player).unwrap().id.clone();
+        let mate = s
+            .party()
+            .iter()
+            .find(|c| c.kind == CharacterKind::Companion)
+            .map(|c| c.id.clone())
+            .unwrap();
+        let place = s.character(&hero).unwrap().location.clone();
+        s.character_mut(&mate).unwrap().location = place;
+        s.start_combat(vec![foe("Арбалетчик", 32)], false, &[]).unwrap();
+        // Вне боя и без лежащих — ничего.
+        assert!(s.companion_death_saves().is_empty());
+        let max = s.character(&mate).unwrap().hit_points.max;
+        s.change_hp(&mate, crate::master_ops::HpChange::Damage(max)).unwrap();
+        let in_combat = |s: &Session| {
+            s.combat().unwrap().fighters.iter().find(|f| f.party_id == mate).map(|f| f.status)
+        };
+        if in_combat(&s).is_some() {
+            assert_eq!(in_combat(&s), Some(FighterStatus::Down));
+        }
+        // Бросает движок, пока не стабилен или не мёртв.
+        let mut rolls = 0;
+        while !s.character(&mate).unwrap().is_dead() && !s.character(&mate).unwrap().is_stable() {
+            let lines = s.companion_death_saves();
+            if in_combat(&s).is_none() {
+                assert!(lines.is_empty());
+                return;
+            }
+            assert_eq!(lines.len(), 1, "{lines:?}");
+            assert!(lines[0].contains("бросил движок"), "{lines:?}");
+            rolls += 1;
+            assert!(rolls < 10);
+            if s.character(&mate).unwrap().hit_points.current > 0 {
+                return; // натуральная 20
+            }
+        }
+        // Стабилен или мёртв — больше не бросает.
+        assert!(s.companion_death_saves().is_empty());
+        if s.character(&mate).unwrap().is_dead() {
+            assert_eq!(in_combat(&s), Some(FighterStatus::Dead));
+        }
+    }
+
+    #[test]
+    fn crit_on_downed_hero_is_a_second_failure_and_master_word_kills() {
+        let mut s = session();
+        let id = s.party().iter().find(|c| c.kind == CharacterKind::Player).unwrap().id.clone();
+        let max = s.character(&id).unwrap().hit_points.max;
+        s.change_hp(&id, crate::master_ops::HpChange::Damage(max * 2)).unwrap();
+        s.change_hp(&id, crate::master_ops::HpChange::Damage(5)).unwrap();
+        assert!(s.death_failure(&id).unwrap().contains("второй провал"));
+        assert_eq!(s.character(&id).unwrap().profile.death_failures, 2);
+        // Слово мастера «мёртв» в бою — и в листе.
+        s.start_combat(vec![foe("Арбалетчик", 32)], false, &[]).unwrap();
+        let name = s.character(&id).unwrap().name.clone();
+        s.set_fighter(&name, FighterStatus::Dead).unwrap();
+        assert!(s.character(&id).unwrap().is_dead());
     }
 
     #[test]

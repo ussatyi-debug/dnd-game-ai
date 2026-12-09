@@ -1381,17 +1381,34 @@ fn run_blocks(session: &mut Session, blocks: &[String], skip_repeats: bool) -> V
     let mut deferred: Vec<(usize, Value)> = Vec::new();
     let mut all: Vec<Result<Value, String>> = blocks.iter().flat_map(|b| commands(b)).collect();
     // `combat set` / `add` раньше `combat start` в том же ходу — «боя нет» (лог 29.11.2026):
-    // начало боя выполняется первым из команд боя.
-    let combat_kind = |c: &Result<Value, String>| -> Option<bool> {
+    // начало боя выполняется первым из команд боя. Конец прежнего боя, присланный до начала
+    // нового, — ещё раньше (0.11.3: start ушёл вперёд end — «бой уже идёт», новый не начат).
+    let combat_kind = |c: &Result<Value, String>| -> Option<u8> {
         let v = c.as_ref().ok().filter(|v| command_name(v) == "combat")?;
-        Some(v.get("start").and_then(Value::as_bool) == Some(true) || v.get("foes").is_some())
+        if v.get("start").and_then(Value::as_bool) == Some(true) || v.get("foes").is_some() {
+            Some(1)
+        } else if v.get("end").and_then(Value::as_bool) == Some(true) {
+            Some(0)
+        } else {
+            Some(2)
+        }
     };
-    let start = all.iter().position(|c| combat_kind(c) == Some(true));
-    let other = all.iter().position(|c| combat_kind(c) == Some(false));
-    if let (Some(start), Some(other)) = (start, other) {
-        if other < start {
-            let cmd = all.remove(start);
-            all.insert(other, cmd);
+    if let Some(start) = all.iter().position(|c| combat_kind(c) == Some(1)) {
+        let slots: Vec<usize> =
+            (0..all.len()).filter(|i| combat_kind(&all[*i]).is_some()).collect();
+        let mut ordered: Vec<(u8, usize)> = slots
+            .iter()
+            .map(|&i| match combat_kind(&all[i]) {
+                Some(0) if i < start => (0, i),
+                Some(1) => (1, i),
+                _ => (2, i),
+            })
+            .collect();
+        ordered.sort();
+        let cmds: Vec<Result<Value, String>> =
+            ordered.iter().map(|(_, i)| all[*i].clone()).collect();
+        for (slot, cmd) in slots.into_iter().zip(cmds) {
+            all[slot] = cmd;
         }
     }
     // Пометки опыта — раньше отдыха и начисления того же хода (0.11.2, Haiku: rest, потом
@@ -2222,5 +2239,15 @@ mod tests {
         let reply = "Бандит падает.\n```engine\n{\"cmd\":\"combat\",\"set\":{\"name\":\"Бандит\",\"status\":\"down\"}}\n{\"cmd\":\"combat\",\"start\":true,\"foes\":[{\"name\":\"Бандит\",\"role\":\"бандит\"}]}\n```";
         let turn = apply_directives(&mut s, reply);
         assert!(turn.actions.iter().all(|a| a.ok), "{:?}", turn.actions);
+        // Конец прежнего боя, начало нового и участники — в одном ответе (0.11.3).
+        let reply = "Новые противники.\n```engine\n{\"cmd\":\"combat\",\"end\":true,\"outcome\":\"учения окончены\"}\n{\"cmd\":\"combat\",\"start\":true,\"foes\":[{\"name\":\"Маг\",\"role\":\"маг\"}]}\n{\"cmd\":\"combat\",\"add\":[{\"name\":\"Ветеран\",\"role\":\"ветеран\"}]}\n```";
+        let turn = apply_directives(&mut s, reply);
+        assert!(turn.actions.iter().all(|a| a.ok), "{:?}", turn.actions);
+        let names: Vec<String> =
+            s.combat().unwrap().fighters.iter().map(|f| f.name.clone()).collect();
+        assert!(
+            names.contains(&"Маг".to_string()) && names.contains(&"Ветеран".to_string()),
+            "{names:?}"
+        );
     }
 }

@@ -660,6 +660,16 @@ fn scene_now_lines(session: &Session) -> Vec<String> {
         })
         .collect();
     out.push(format!("отряд: {}", party.join("; ")));
+    // Бюджет боя — всегда, не только когда бой начат (0.11.3: заказанный бой Haiku собрал на
+    // глаз — «средний» вышел низким, опыт умножал ×2 по правилам 2014 года).
+    if !session.in_combat() {
+        if let Some(b) = session.encounter_budget() {
+            out.push(format!(
+                "бюджет боя по таблице 2024 года: {}; опыт противников — простая сумма по бестиарию, множителей за их число нет",
+                b.line()
+            ));
+        }
+    }
     let tasks = session.task_lines();
     if !tasks.is_empty() {
         out.push(format!("поручения спутников: {}", tasks.join("; ")));
@@ -991,18 +1001,37 @@ pub fn master_request_narrated(
     let (ask, player_text) = crate::ask::prepare(session, player_text);
     session.set_turn_ask(ask);
     // Бросок героя в бою движок вносит сам (0.11.1): инициатива — в очередь, урон — по цели.
-    let player_text = match session.apply_hero_roll() {
+    let mut player_text = match session.apply_hero_roll() {
         Some(note) => format!("{player_text}\n[ДВИЖОК: {note}]"),
         None => player_text,
     };
+    // Спасброски от смерти спутников на 0 хитов — бросает движок в начале хода (0.11.3).
+    let saves = session.companion_death_saves();
+    for line in &saves {
+        player_text.push_str(&format!("\n[ДВИЖОК: {line}]"));
+    }
+    // Герой погиб — кампания окончена: эпилог (решение владельца 09.12.2026).
+    if hero_dead(session) {
+        player_text.push_str(
+            "\n[ДВИЖОК: герой игрока мёртв — кампания окончена. Напиши эпилог: что стало с его \
+спутниками, делами и миром после его гибели, 3–5 абзацев; без бросков, вопросов игроку и команд \
+движка]",
+        );
+    }
     // Объявленный бросок живёт только до следующей заявки игрока (0.10.8): использован он или
     // нет — снимается; новый объявит мастер командой expect_roll в этом ходу.
     session.set_expected_roll(None);
     let turn = turn_message(session, &memo, &player_text, kb_extra, two_step, narration);
     let fixed = format!("{}{}", codex(session), party_sheets(session, short_sheet));
     let mut request = MasterRequest::new(vec![fixed, memo.system], turn);
-    request.hero_roll = session.hero_roll_shown();
+    let shown: Vec<String> = session.hero_roll_shown().into_iter().chain(saves).collect();
+    request.hero_roll = (!shown.is_empty()).then(|| shown.join("\n\n"));
     request
+}
+
+/// Герой игрока мёртв (0.11.3).
+pub fn hero_dead(session: &Session) -> bool {
+    session.party().iter().any(|c| c.kind == dnd_engine::CharacterKind::Player && c.is_dead())
 }
 
 /// Ответ движка на запрос мастера `query`.

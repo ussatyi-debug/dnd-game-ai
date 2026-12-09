@@ -334,6 +334,10 @@ impl Session {
         let c = self.character_mut(id)?;
         let name = c.name.clone();
         let was_down = c.hit_points.current == 0;
+        // Мёртвого не лечат и не ранят (0.11.3): воскрешение — не лечение.
+        if c.is_dead() && matches!(change, HpChange::Damage(_) | HpChange::Heal(_)) {
+            return Err(EngineError::Combat(format!("{name} мёртв — хиты не меняются")));
+        }
         let result = (|| {
             let hp = &mut c.hit_points;
             let text = match change {
@@ -356,10 +360,17 @@ impl Session {
                     // Урон на 0 хитов — провал спасброска от смерти (0.11.2).
                     if was_down && n > absorbed {
                         c.profile.death_failures = (c.profile.death_failures + 1).min(3);
+                        c.profile.conditions.retain(|x| !x.to_lowercase().starts_with("стабил"));
+                        let dead = if c.profile.death_failures >= 3 {
+                            mark_dead(&mut c.profile);
+                            " — три провала: мёртв"
+                        } else {
+                            ""
+                        };
                         return Ok((
                             c.hit_points,
                             format!(
-                                "урон {n} на 0 хитов — провал спасброска от смерти ({})",
+                                "урон {n} на 0 хитов — провал спасброска от смерти ({}){dead}",
                                 death_line(&c.profile)
                             ),
                         ));
@@ -373,7 +384,10 @@ impl Session {
                     if was_down {
                         c.profile.death_successes = 0;
                         c.profile.death_failures = 0;
-                        c.profile.conditions.retain(|x| !x.to_lowercase().contains("без сознания"));
+                        c.profile.conditions.retain(|x| {
+                            let x = x.to_lowercase();
+                            !x.contains("без сознания") && !x.starts_with("стабил")
+                        });
                     }
                     format!("лечение {n}")
                 }
@@ -388,15 +402,91 @@ impl Session {
             };
             Ok((*hp, text))
         })();
-        self.logged(
+        let result = self.logged(
             result,
             |(hp, text)| {
                 let down = if hp.current == 0 { " — без сознания" } else { "" };
                 format!("{name}: {text} → хиты {}{down}", hp_line(*hp))
             },
             || format!("хиты, {name}"),
-        )
-        .map(|(hp, _)| hp)
+        );
+        self.sync_party_fighter(id);
+        result.map(|(hp, _)| hp)
+    }
+
+    /// Участник боя из отряда — по листу: 0 хитов — «без сознания», мёртв — «мёртв»,
+    /// поднялся — снова в бою (0.11.3: Йост на 0 хитов оставался «в бою»).
+    pub(crate) fn sync_party_fighter(&mut self, id: &str) {
+        let Ok(c) = self.character(id) else { return };
+        let status = if c.is_dead() {
+            crate::combat::FighterStatus::Dead
+        } else if c.hit_points.current == 0 {
+            crate::combat::FighterStatus::Down
+        } else {
+            crate::combat::FighterStatus::Active
+        };
+        if let Some(combat) = self.combat.as_mut() {
+            for f in combat.fighters.iter_mut().filter(|f| f.party_id == id) {
+                if matches!(
+                    f.status,
+                    crate::combat::FighterStatus::Active
+                        | crate::combat::FighterStatus::Down
+                        | crate::combat::FighterStatus::Dead
+                ) {
+                    f.status = status;
+                }
+            }
+        }
+    }
+
+    /// Лишний провал спасброска от смерти: крит по лежащему на 0 хитов (0.11.3) — два провала,
+    /// один уже дал урон.
+    pub fn death_failure(&mut self, id: &str) -> Result<String, EngineError> {
+        let c = self.character_mut(id)?;
+        if c.hit_points.current > 0 || c.is_dead() {
+            return Err(EngineError::Combat(format!("{}: провал спасброска не нужен", c.name)));
+        }
+        c.profile.death_failures = (c.profile.death_failures + 1).min(3);
+        let mut line =
+            format!("{}: крит по лежащему — второй провал ({})", c.name, death_line(&c.profile));
+        if c.profile.death_failures >= 3 {
+            mark_dead(&mut c.profile);
+            line.push_str(" — три провала: мёртв");
+        }
+        self.log(line.clone());
+        self.sync_party_fighter(id);
+        Ok(line)
+    }
+
+    /// Спасброски от смерти спутников на 0 хитов в бою бросает движок (решение владельца
+    /// 09.12.2026): по одному в начале хода мастера. Строки — мастеру и в чат.
+    pub fn companion_death_saves(&mut self) -> Vec<String> {
+        if self.combat.is_none() {
+            return Vec::new();
+        }
+        let in_fight: Vec<String> = self
+            .combat
+            .iter()
+            .flat_map(|c| c.fighters.iter())
+            .map(|f| f.party_id.clone())
+            .filter(|id| !id.is_empty())
+            .collect();
+        let ids: Vec<String> = self
+            .party
+            .iter()
+            .filter(|c| c.kind == crate::character::CharacterKind::Companion)
+            .filter(|c| in_fight.contains(&c.id))
+            .filter(|c| c.hit_points.current == 0 && !c.is_dead() && !c.is_stable())
+            .map(|c| c.id.clone())
+            .collect();
+        let mut out = Vec::new();
+        for id in ids {
+            let natural = i64::from(crate::rng::DiceRng::roll_die(&mut self.rng, 20));
+            if let Ok(line) = self.death_save(&id, natural) {
+                out.push(format!("{line} (бросил движок)"));
+            }
+        }
+        out
     }
 
     /// Спасбросок от смерти героя или спутника на 0 хитов (0.11.2): `natural` — значение d20.
@@ -412,13 +502,25 @@ impl Session {
                 c.name, c.hit_points.current
             )));
         }
+        if c.is_dead() {
+            return Err(EngineError::Combat(format!("{} мёртв — спасбросков нет", c.name)));
+        }
+        if c.is_stable() {
+            return Err(EngineError::Combat(format!(
+                "{} стабилен — спасбросков от смерти больше нет",
+                c.name
+            )));
+        }
         let p = &mut c.profile;
         let outcome = match natural {
             20 => {
                 c.hit_points.current = 1;
                 p.death_successes = 0;
                 p.death_failures = 0;
-                p.conditions.retain(|x| !x.to_lowercase().contains("без сознания"));
+                p.conditions.retain(|x| {
+                    let x = x.to_lowercase();
+                    !x.contains("без сознания") && !x.starts_with("стабил")
+                });
                 "натуральная 20 — 1 хит, в сознании".to_string()
             }
             1 => {
@@ -440,12 +542,15 @@ impl Session {
             if c.profile.death_successes >= 3 {
                 c.profile.death_successes = 0;
                 c.profile.death_failures = 0;
+                c.profile.conditions.push("Стабилен".into());
                 line.push_str(" — стабилен: без сознания, но больше не бросает");
             } else if c.profile.death_failures >= 3 {
-                line.push_str(" — три провала: смерть по правилам (решение за мастером)");
+                mark_dead(&mut c.profile);
+                line.push_str(" — три провала: мёртв");
             }
         }
         self.log(line.clone());
+        self.sync_party_fighter(id);
         Ok(line)
     }
 
@@ -1241,6 +1346,18 @@ fn price_text(mut cost: Copper) -> String {
 }
 
 /// «успехи 2, провалы 1».
+/// Смерть по трём провалам (0.11.3): «Мёртв» вместо «Без сознания» и «Стабилен».
+pub(crate) fn mark_dead(p: &mut crate::profile::Profile) {
+    p.conditions.retain(|x| {
+        let x = x.to_lowercase();
+        !x.contains("без сознания") && !x.starts_with("стабил")
+    });
+    if !p.conditions.iter().any(|x| x.to_lowercase().replace('ё', "е").starts_with("мертв"))
+    {
+        p.conditions.push("Мёртв".into());
+    }
+}
+
 pub(crate) fn death_line(p: &crate::profile::Profile) -> String {
     format!("успехи {}, провалы {}", p.death_successes, p.death_failures)
 }

@@ -248,6 +248,9 @@ const CALM_OPENING =
   "Сначала скрытая подготовка командами (игрок её не видит): в слой игрока — запись «Предыстория героя» и 1–2 личные цели по предыстории и мировоззрению (new_card goals, без заказчика-незнакомца); в слой мастера — 2–3 зацепки к приключениям и тайна героя (secret/plan) — таймеры с угрозой заведёшь, когда герой возьмётся за зацепку. " +
   "Затем вступление: где герой, какое утро у него сегодня, место и люди вокруг; закончи вопросом, что делает герой. Спутников пока нет. Время суток во вступлении — строго как в сцене.";
 
+/** Заявка эпилога после гибели героя (0.11.3): мастер пишет финал, поле заявки закрыто. */
+const EPILOGUE_REQUEST = "Эпилог.";
+
 export default function App() {
   const engineAvailable = isEngineAvailable();
   const aiAvailable = isAiAvailable();
@@ -1569,6 +1572,15 @@ export default function App() {
               caret.current = { start, end };
             }}
             onSend={send}
+            heroFallen={(() => {
+              const hero = party?.members.find((m) => m.kind === "player" && m.dead);
+              if (!hero) return null;
+              return {
+                name: hero.name,
+                epilogueAsked: messages.some((m) => m.author === "player" && m.text === EPILOGUE_REQUEST),
+                onEpilogue: () => send(EPILOGUE_REQUEST),
+              };
+            })()}
             onStop={stop}
             onModelChange={changeModel}
             onOpenModels={() => {
