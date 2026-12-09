@@ -1182,7 +1182,12 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
         };
         let Ok(roll) = roll else {
             // Не выражение — оставляем текст без скобок, игрок не увидит служебной разметки.
-            out.push_str(inner);
+            // Служебное латинское слово («[[ENGINE]]», Haiku 09.12.2026) — убираем целиком.
+            let service = !inner.is_empty()
+                && inner.chars().all(|c| c.is_ascii_alphabetic() || c == '_' || c == ' ');
+            if !service {
+                out.push_str(inner);
+            }
             continue;
         };
         let total = roll.total.max(0);
@@ -1760,6 +1765,7 @@ mod tests {
         assert!(turn.text.contains(&format!("входит — {hit} урона")));
         assert!(turn.text.contains(&format!("Второй — {second} по")));
         assert!(turn.text.ends_with("не куб"));
+        assert_eq!(resolve_pool(&mut s, "Бросайте.\n\n[[ENGINE]]", false).text.trim(), "Бросайте.");
         assert!(!turn.text.contains("[["));
         assert_eq!(turn.rolls.len(), 3);
         assert_eq!(turn.rolls[0].d20, Some(d20[0]));
