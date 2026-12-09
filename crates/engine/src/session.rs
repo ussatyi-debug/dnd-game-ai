@@ -423,6 +423,8 @@ pub struct Session {
     /// Состояние до начала хода мастера (до бросков игрока и мастера): отмена хода откатывает
     /// и броски этого хода (0.11.1). Снимается при итоге хода; в сохранение не идёт.
     pub(crate) turn_start: Option<crate::master_ops::Checkpoint>,
+    /// Объявленный бросок к началу хода мастера (для отмены хода, 0.12.0).
+    pub(crate) turn_start_expected: Option<ExpectedRoll>,
     /// Бросок героя, уже внесённый в бой в этом ходу мастера (номер хода, ключ броска, строка
     /// для мастера, урон по цели) — повтор запроса после сбоя связи не вносит его второй раз.
     pub(crate) hero_roll_applied: Option<HeroRollApplied>,
@@ -623,6 +625,7 @@ impl Session {
             tasks: Vec::new(),
             chat_archive: Vec::new(),
             turn_start: None,
+            turn_start_expected: None,
             hero_roll_applied: None,
             turn_attacks: Vec::new(),
             turn_narration: String::new(),

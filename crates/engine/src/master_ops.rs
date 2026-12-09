@@ -68,6 +68,9 @@ pub(crate) struct UndoPoint {
     before: Checkpoint,
     after: Checkpoint,
     actions: Vec<String>,
+    /// Бросок, объявленный игроку к началу хода: отмена возвращает его (0.12.0, тест: повтор хода
+    /// терял «d20: 5» атаки героя — объявление снималось первым запросом).
+    expected: Option<crate::session::ExpectedRoll>,
 }
 
 /// Что можно отменить.
@@ -162,11 +165,18 @@ impl Session {
     /// второй раз не вносит.
     pub fn mark_turn_start(&mut self) {
         self.turn_start = Some(self.checkpoint());
+        self.turn_start_expected = self.expected_roll.clone();
     }
 
     /// Точка отмены хода: начало хода, если оно отмечено, иначе — текущее состояние.
     pub fn take_turn_start(&mut self) -> Checkpoint {
-        self.turn_start.take().unwrap_or_else(|| self.checkpoint())
+        match self.turn_start.take() {
+            Some(start) => start,
+            None => {
+                self.turn_start_expected = self.expected_roll.clone();
+                self.checkpoint()
+            }
+        }
     }
 
     /// Все противники выбыли (без сознания, мертвы, бежали, сдались), а бой открыт — движок
@@ -225,7 +235,7 @@ impl Session {
             self.tick_combat();
             self.initiative_noted = false;
             let after = self.checkpoint();
-            self.undo = (after != before).then(|| Box::new(UndoPoint { before, after, actions }));
+            self.undo = (after != before).then(|| Box::new(UndoPoint { before, after, actions, expected: self.turn_start_expected.clone() }));
             return;
         }
         self.turns_since_time += 1;
@@ -269,7 +279,7 @@ impl Session {
             self.turns_without_notes += 1;
         }
         // Отменяется только последний ход мастера: ход без изменений убирает точку отмены.
-        self.undo = (after != before).then(|| Box::new(UndoPoint { before, after, actions }));
+        self.undo = (after != before).then(|| Box::new(UndoPoint { before, after, actions, expected: self.turn_start_expected.clone() }));
     }
 
     /// Дописывает к последнему ходу мастера исправленные команды (повтор после отказов движка):
@@ -286,7 +296,7 @@ impl Session {
             }
             _ => {
                 if after != before {
-                    self.undo = Some(Box::new(UndoPoint { before, after, actions }));
+                    self.undo = Some(Box::new(UndoPoint { before, after, actions, expected: self.turn_start_expected.clone() }));
                 }
             }
         }
@@ -310,6 +320,7 @@ impl Session {
         }
         let actions = point.actions;
         self.restore(point.before);
+        self.expected_roll = point.expected;
         self.log(format!("Отменён ход мастера: действий — {}", actions.len()));
         Ok(actions)
     }
@@ -1488,6 +1499,7 @@ pub(crate) fn death_line(p: &crate::profile::Profile) -> String {
 mod tests {
     use super::*;
     use crate::knowledge::NoteLayer;
+    use crate::session::ExpectedRoll;
     use crate::rng::Xoshiro256;
 
     fn session() -> Session {
@@ -1755,6 +1767,23 @@ mod tests {
         assert_eq!(s.master_undo_info().unwrap().actions, vec!["урон 3", "урон 2"]);
         s.undo_master_turn().unwrap();
         assert_eq!(s.character("pc.nikis").unwrap().hit_points.current, hp);
+    }
+
+    #[test]
+    fn undo_returns_the_roll_declared_before_the_turn() {
+        let mut s = session();
+        let roll = ExpectedRoll { what: "атака: Длинный меч".into(), ..ExpectedRoll::default() };
+        s.set_expected_roll(Some(roll.clone()));
+        s.mark_turn_start();
+        // Запрос мастеру снимает объявленный бросок; ход мастера меняет мир.
+        s.set_expected_roll(None);
+        let before = s.take_turn_start();
+        s.change_hp("pc.nikis", HpChange::Damage(3)).unwrap();
+        s.commit_master_turn(before, vec!["урон 3".into()]);
+        assert!(s.expected_roll().is_none());
+        // Повтор хода (переспрос мастера) — бросок героя снова объявлен.
+        s.undo_master_turn().unwrap();
+        assert_eq!(s.expected_roll(), Some(&roll));
     }
 
     #[test]
