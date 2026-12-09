@@ -351,6 +351,15 @@ impl Session {
         if self.campaign.is_none() {
             return;
         }
+        // Атаки в сейв не пишутся — лист собирается заново при каждой загрузке, и строки
+        // «⚔ В атаки добавлен…» повторялись в журнале при каждой загрузке (0.11.2). Это сборка,
+        // а не событие: журнал не трогаем.
+        let log = self.engine_log.clone();
+        self.sync_weapon_attacks();
+        self.engine_log = log;
+    }
+
+    fn sync_weapon_attacks(&mut self) {
         let ids: Vec<String> = self.party.iter().map(|c| c.id.clone()).collect();
         for id in ids {
             let _ = self.drop_missing_weapon_attacks(&id);
