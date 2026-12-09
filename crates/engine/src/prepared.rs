@@ -404,6 +404,15 @@ impl Session {
             .unwrap_or_else(|| actor_text.trim().to_string());
         let pi =
             self.prepared.as_ref()?.fighters.iter().position(|f| fold(&f.name) == fold(&actor));
+        // Боец повержен (0 хитов, без сознания, мёртв) — не атакует (0.12.0, тест вживую: палач
+        // на 0 хитах ещё стрелял в Гюнтера).
+        let fallen = |name: &str| {
+            combat.find(name).is_some_and(|i| {
+                let f = &combat.fighters[i];
+                f.status != FighterStatus::Active || f.hp_left().is_some_and(|h| h <= 0)
+            })
+        };
+        let actor_fallen = fallen(&actor);
         let lower = fold(rest);
         if lower.starts_with("жд") || lower.starts_with("пропуск") {
             let pi = pi?;
@@ -429,6 +438,9 @@ impl Session {
         let Some(pi) = pi else {
             return Some(Err(format!("у «{actor}» нет готовых атак в этом ходу — бросай пулом")));
         };
+        if actor_fallen {
+            return Some(Err(format!("«{actor}» повержен — атаковать не может")));
+        }
         let (option_text, target_text) = match rest
             .split_once('→')
             .or_else(|| rest.split_once("->"))
@@ -465,6 +477,16 @@ impl Session {
         let d20 = slot.d20;
         let side = fighter.side;
         let key = fold(target_text.trim_matches(|c: char| !c.is_alphanumeric()));
+        if let Some(c) = self.combat.as_ref() {
+            let down = c.fighters.iter().find(|f| {
+                f.party_id.is_empty()
+                    && same_name(&f.name, &key)
+                    && (f.status != FighterStatus::Active || f.hp_left().is_some_and(|h| h <= 0))
+            });
+            if let Some(f) = down {
+                return Some(Err(format!("«{}» уже повержен — выбери другую цель", f.name)));
+            }
+        }
         let target = self.targets_for(side).into_iter().find(|t| same_name(&t.name, &key));
         let Some(target) = target else {
             return Some(Err(format!(
@@ -552,7 +574,10 @@ impl Session {
             );
             self.note_master_roll(&line);
             return match report {
+                // 0 хитов — повержен сразу: больше не атакует и не цель (мёртв или без сознания
+                // — решает мастер командой combat set).
                 Some(r) if r.contains("0 хитов") => {
+                    let _ = self.set_fighter(&target.name, FighterStatus::Down);
                     format!(", урон {damage} — {} падает", target.name)
                 }
                 _ => format!(", урон {damage}"),
@@ -793,6 +818,33 @@ mod tests {
         s.start_combat(vec![troll()], false, &[]).unwrap();
         s.prepare_attacks();
         assert!(s.prepared_reask("Ваш ход.").is_none());
+    }
+
+    #[test]
+    fn fallen_foe_neither_attacks_nor_is_a_target() {
+        let mut s = session();
+        let weak =
+            NewFighter { name: "Палач".into(), hp_max: Some(1), ac: Some(1), ..troll() };
+        s.start_combat(vec![weak, troll()], false, &[]).unwrap();
+        s.prepare_attacks();
+        // Корвус бьёт палача (1 хит, КД 1): любое попадание его валит.
+        let corvus = s.party().iter().find(|c| c.id == "npc.corvus").unwrap().name.clone();
+        let mut fell = false;
+        for slot in 1..=3 {
+            if let Some(Ok(hit)) = s.resolve_prepared(&format!("{corvus}: а{slot} → Палач"))
+            {
+                if hit.text.contains("падает") {
+                    fell = true;
+                    break;
+                }
+            }
+        }
+        assert!(fell, "палач не упал");
+        let combat = s.combat().unwrap();
+        let i = combat.find("Палач").unwrap();
+        assert_eq!(combat.fighters[i].status, FighterStatus::Down);
+        assert!(s.resolve_prepared("Палач: а1 → Никис").unwrap().is_err());
+        assert!(s.resolve_prepared("Тролль: а1 → Палач").unwrap().is_err());
     }
 
     #[test]

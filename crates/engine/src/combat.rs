@@ -2337,6 +2337,18 @@ mod tests {
     }
 
     #[test]
+    fn downed_member_out_of_combat_is_told_to_the_master() {
+        let mut s = session();
+        let mate =
+            s.party().iter().find(|c| c.kind == CharacterKind::Companion).unwrap().id.clone();
+        s.change_hp(&mate, crate::master_ops::HpChange::Damage(500)).unwrap();
+        let line = s.downed_lines().join("\n");
+        assert!(line.contains("на 0 хитов") && line.contains("не стабилизирован"), "{line}");
+        s.start_combat(vec![foe("Тролль", 94)], false, &[]).unwrap();
+        assert!(s.downed_lines().is_empty());
+    }
+
+    #[test]
     fn revivify_window_counts_rounds_since_death() {
         let mut s = session();
         let mate = s

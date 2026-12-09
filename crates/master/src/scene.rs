@@ -672,6 +672,8 @@ fn scene_now_lines(session: &Session) -> Vec<String> {
     }
     // Погибшие — сколько прошло и действует ли «Возрождение» (0.11.3).
     out.extend(session.revival_lines());
+    // Лежащие на 0 хитов вне боя (0.12.0).
+    out.extend(session.downed_lines());
     let tasks = session.task_lines();
     if !tasks.is_empty() {
         out.push(format!("поручения спутников: {}", tasks.join("; ")));
