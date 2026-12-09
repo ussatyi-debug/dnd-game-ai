@@ -695,6 +695,17 @@ impl Session {
             .any(|a| a.turn == self.master_turn && a.target == name && a.actor == actor && a.hit)
     }
 
+    /// Цель последней атаки `actor` в этом ходу мастера: урон без цели («урон: Вор») — по ней
+    /// (0.11.2, Haiku: «[[1d6+1 | урон: Второй грузчик]]» после попадания по Браму).
+    pub fn last_attack_target(&self, actor: &str) -> Option<String> {
+        let actor = fold(actor);
+        self.turn_attacks
+            .iter()
+            .rev()
+            .find(|a| a.turn == self.master_turn && a.actor == actor)
+            .map(|a| a.target.clone())
+    }
+
     /// Атаки по цели в этом ходу мастера (атакующего `actor`, пустой — любого) все
     /// промахнулись — строка последнего промаха; попала хоть одна или атак не было — `None`.
     pub fn all_attacks_missed(&self, target: &str, actor: &str) -> Option<String> {

@@ -639,6 +639,27 @@ pub(crate) fn is_hero(session: &Session, name: &str) -> bool {
         || key.split_whitespace().next() == Some(first)
 }
 
+/// Подпись урона называет оружие или заклинание героя, а не участника боя: «урон: Священное
+/// пламя» — название по листу героя.
+fn hero_damage_label(session: &Session, actor: &str) -> Option<String> {
+    let actor = actor.trim();
+    if actor.chars().count() < 3 || is_hero(session, actor) {
+        return None;
+    }
+    if session.combat().is_some_and(|c| c.find(actor).is_some()) {
+        return None;
+    }
+    if session.party().iter().any(|c| fold(&c.name).starts_with(&fold(actor))) {
+        return None;
+    }
+    let roll = hero_roll(session, &format!("урон: {actor}")).ok()?;
+    // Название целиком, а не по основе: «урон: Арбалетчик» — не «Лёгкий арбалет» героя.
+    let name = fold(roll.label.split_once(':').map_or(roll.label.as_str(), |(_, n)| n));
+    let name = name.split(" (").next().unwrap_or("").trim().to_string();
+    let same = name == fold(actor) || name.starts_with(&format!("{} ", fold(actor)));
+    (same && !roll.d20 && !roll.dice.is_empty()).then(|| actor.to_string())
+}
+
 fn hero_refusal(name: &str) -> String {
     format!(
         "бросок героя ({name}) делает игрок — попроси его бросить в лотке и дождись числа; \
@@ -1051,6 +1072,30 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
             refused.push(reason);
             continue;
         }
+        // Урон оружием или заклинанием героя под их именем («урон: Священное пламя») — тоже бросок
+        // героя (0.11.2, Haiku бросил урон заговора пулом): кубы — игроку, движок объявляет бросок.
+        if let Some(spell) = parsed
+            .as_ref()
+            .filter(|l| l.kind == CombatRollKind::Damage && expression.parse::<i64>().is_err())
+            .and_then(|l| hero_damage_label(session, &l.actor))
+        {
+            let reason = format!(
+                "урон «{spell}» бросает игрок — движок объявил ему бросок; пулом урон героя не \
+бросай, жди его числа"
+            );
+            session.log(format!("Отказ (бросок мастера): {reason}"));
+            if !hidden {
+                out.push_str("(бросок за игроком)");
+            }
+            if session.expected_roll().is_none() {
+                let cmd = json!({ "cmd": "expect_roll", "what": format!("урон: {spell}") });
+                if let Ok(line) = crate::ask::expect_roll(session, &cmd) {
+                    session.log(format!("{line} — объявлен движком вместо броска мастера"));
+                }
+            }
+            refused.push(reason);
+            continue;
+        }
         // Инициатива участника боя: брошена раньше — не перебрасывается, число то же.
         let initiative = label.and_then(initiative_name);
         if let Some((name, value)) =
@@ -1150,15 +1195,22 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
         let dice: Vec<u32> = roll.groups.iter().flat_map(|g| g.values.iter().copied()).collect();
         let d20 =
             roll.groups.iter().find(|g| g.sides == 20).and_then(|g| g.values.first().copied());
-        let member = target.and_then(|t| find_character(session, t).ok());
         let actor = parsed.as_ref().map(|l| l.actor.clone()).filter(|a| !a.is_empty());
+        let damage = parsed.as_ref().is_some_and(|l| l.kind == CombatRollKind::Damage);
+        // Урон без цели — по цели последней атаки того же бьющего в этом ходу (0.11.2, Haiku:
+        // «[[1d6+1 | урон: Второй грузчик]]» после попадания по Браму — урон пропал).
+        let inferred = match (&actor, damage, target, parsed.as_ref()) {
+            (Some(a), true, None, Some(l)) if l.target.is_empty() => session.last_attack_target(a),
+            _ => None,
+        };
+        let target = target.or(inferred.as_deref());
+        let member = target.and_then(|t| find_character(session, t).ok());
         // Цель броска: член отряда, «> цель» или цель из подписи («атака: Вор → Брам»).
         let target_name = match (&member, target) {
             (Some(id), _) => session.character(id).map_or_else(|_| id.clone(), |c| c.name.clone()),
             (None, Some(t)) => t.to_string(),
             (None, None) => parsed.as_ref().map(|l| l.target.clone()).unwrap_or_default(),
         };
-        let damage = parsed.as_ref().is_some_and(|l| l.kind == CombatRollKind::Damage);
         let (who, what) = match (&actor, damage) {
             // Урон — от бьющего к цели (0.11.2): «Жилистый — урон → Брам», а не «Брам — урон:
             // Жилистый».
@@ -1213,6 +1265,11 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
                 } else {
                     format!(" — промах ({total} против КД {ac})")
                 });
+                // Исход — и в рассказ, сразу за числом (0.11.2, Haiku: «Удар: 22. Если
+                // попадёт, урон: 3» — игрок не знал, попал ли враг).
+                if !hidden {
+                    out.push_str(if hit { " (попадание)" } else { " (промах)" });
+                }
                 session.note_attack_outcome(
                     actor.as_deref().unwrap_or(""),
                     &target_name,
@@ -1228,6 +1285,9 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
         };
         if let Some(miss) = &missed {
             line.push_str(" ⚠ атака промахнулась — урон не списан");
+            if !hidden {
+                out.push_str(" (промах — урона нет)");
+            }
             session.log(format!("Урон не списан: {miss}"));
             refused.push(format!(
                 "урон по {target_name} не списан: {miss}. После промаха урона нет — расскажи промах"
@@ -1523,6 +1583,68 @@ mod tests {
         );
         assert!(again.actions[0].summary.contains("уже записан"), "{:?}", again.actions);
         assert_eq!(s.character("pc.nikis").unwrap().hit_points.current, after.current);
+    }
+
+    #[test]
+    fn pool_damage_without_target_follows_the_attack() {
+        let mut s = session();
+        s.start_combat(
+            vec![dnd_engine::NewFighter { name: "Вор".into(), ..Default::default() }],
+            false,
+            &[],
+        )
+        .unwrap();
+        let pool = s.deal_dice_pool(8).clone();
+        let d6 = pool.remaining(6)[0];
+        let d20 = pool.remaining(20)[0];
+        assert_ne!(d20, 1, "сид даёт попадание");
+        let before = s.character("pc.nikis").unwrap().hit_points;
+        // Haiku: урон без «> цель» после попадания по Никису.
+        let text = "Вор бьёт [[1d20+30 | атака: Вор → Никис]]. Урон: [[1d6 | урон: Вор]].";
+        let turn = resolve_pool(&mut s, text, false);
+        assert!(turn.text.contains("(попадание)"), "{}", turn.text);
+        let after = s.character("pc.nikis").unwrap().hit_points;
+        assert_eq!(
+            before.current + before.temporary - (after.current + after.temporary),
+            d6,
+            "{before:?} -> {after:?}"
+        );
+        assert!(turn.rolls[1].line.contains("урон записан движком"), "{}", turn.rolls[1].line);
+    }
+
+    #[test]
+    fn pool_miss_is_shown_in_the_story() {
+        let mut s = session();
+        s.start_combat(
+            vec![dnd_engine::NewFighter { name: "Вор".into(), ..Default::default() }],
+            false,
+            &[],
+        )
+        .unwrap();
+        s.deal_dice_pool(8);
+        let before = s.character("pc.nikis").unwrap().hit_points;
+        let text =
+            "Вор бьёт [[1d20-30 | атака: Вор → Никис]], урон [[1d6 > pc.nikis | урон: Вор]].";
+        let turn = resolve_pool(&mut s, text, false);
+        assert!(turn.text.contains("(промах)"), "{}", turn.text);
+        assert!(turn.text.contains("(промах — урона нет)"), "{}", turn.text);
+        assert_eq!(s.character("pc.nikis").unwrap().hit_points, before);
+    }
+
+    #[test]
+    fn hero_spell_damage_in_the_pool_goes_to_the_player() {
+        let mut s = session();
+        s.deal_dice_pool(8);
+        let text = "Пламя накрывает вора: [[8d6 | урон: Огненный шар]].";
+        let turn = resolve_pool(&mut s, text, false);
+        assert!(turn.text.contains("(бросок за игроком)"), "{}", turn.text);
+        assert!(turn.rolls.is_empty());
+        assert!(turn.refused[0].contains("бросает игрок"), "{:?}", turn.refused);
+        let expected = s.expected_roll().expect("бросок объявлен игроку");
+        assert!(expected.what.contains("Огненный шар"), "{}", expected.what);
+        // Подпись по имени противника, похожему на оружие героя, — не бросок героя.
+        assert!(hero_damage_label(&s, "Арбалетчик").is_none());
+        assert!(hero_damage_label(&s, "Вор").is_none());
     }
 
     #[test]
