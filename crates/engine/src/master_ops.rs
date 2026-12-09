@@ -405,7 +405,13 @@ impl Session {
         let result = self.logged(
             result,
             |(hp, text)| {
-                let down = if hp.current == 0 { " — без сознания" } else { "" };
+                let down = if text.ends_with("мёртв") {
+                    ""
+                } else if hp.current == 0 {
+                    " — без сознания"
+                } else {
+                    ""
+                };
                 format!("{name}: {text} → хиты {}{down}", hp_line(*hp))
             },
             || format!("хиты, {name}"),
