@@ -1273,10 +1273,18 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
                 });
                 // Исход — и в рассказ, сразу за числом (0.11.2, Haiku: «Удар: 22. Если
                 // попадёт, урон: 3» — игрок не знал, попал ли враг).
-                // Мастер уже написал исход сразу за выражением — второй раз не дописываем.
-                let said: String =
-                    rest.trim_start().chars().take(14).collect::<String>().to_lowercase();
-                if !hidden && !said.contains("попад") && !said.contains("промах") {
+                // Мастер уже написал исход сразу за выражением («]] (попадание)», «]] — промах») —
+                // второй раз не дописываем; следующая фраза («Болт попадает…») — не в счёт.
+                let next = rest.trim_start_matches(' ');
+                let said: String = next
+                    .chars()
+                    .take_while(|c| *c != '\n')
+                    .take(16)
+                    .collect::<String>()
+                    .to_lowercase();
+                let said = next.starts_with(['(', '—', '-', ','])
+                    && (said.contains("попад") || said.contains("промах"));
+                if !hidden && !said {
                     out.push_str(if hit { " (попадание)" } else { " (промах)" });
                 }
                 session.note_attack_outcome(
@@ -1658,6 +1666,21 @@ mod tests {
         let turn = resolve_pool(&mut s, text, false);
         assert!(turn.text.contains("(попадание)"), "{}", turn.text);
         assert!(!turn.text.contains("(попадание) (попадание)"), "{}", turn.text);
+        // Следующая фраза рассказа о попадании — не исход за числом.
+        let mut s2 = session();
+        s2.start_combat(
+            vec![dnd_engine::NewFighter { name: "Вор".into(), ..Default::default() }],
+            false,
+            &[],
+        )
+        .unwrap();
+        s2.deal_dice_pool(8);
+        let t2 = resolve_pool(
+            &mut s2,
+            "[[1d20+30 | атака: Вор → Никис]]\n\nБолт попадает в плечо.",
+            false,
+        );
+        assert!(t2.text.contains("(попадание)"), "{}", t2.text);
         let after = s.character("pc.nikis").unwrap().hit_points;
         assert_eq!(
             before.current + before.temporary - (after.current + after.temporary),
