@@ -1139,6 +1139,26 @@ impl Session {
         } else {
             self.log(format!("{label}: восстановлено ресурсов — {restored}{hp}"));
         }
+        // Ночной сон двигает часы до утра (0.11.2, Haiku: «ночь проходит тихо», а сцена осталась
+        // в 23:00 Дня 20). Время сцены днём — мастер уже назвал утро: не трогаем.
+        if kind == RestKind::Long {
+            let now = self.scene.time.as_deref().and_then(crate::clock::minutes);
+            let to_morning = match now {
+                Some(t) if t >= 18 * 60 => Some(crate::clock::DAY_MINUTES - t + 7 * 60),
+                Some(t) if t < 5 * 60 => Some(7 * 60 - t),
+                _ => None,
+            };
+            if let Some(advance) = to_morning {
+                let change = SceneChange { advance: Some(advance), ..SceneChange::default() };
+                if self.change_scene(change).is_ok() {
+                    self.log(format!(
+                        "После сна: День {}, {}",
+                        self.scene.day,
+                        self.scene.time_shown()
+                    ));
+                }
+            }
+        }
         let lines = result
             .characters
             .into_iter()
@@ -1194,12 +1214,28 @@ mod tests {
     }
 
     #[test]
+    fn night_sleep_moves_the_clock_to_morning() {
+        let mut s = session();
+        let day = s.scene.day;
+        s.scene.time = Some("23:00".into());
+        s.master_rest(RestKind::Long);
+        assert_eq!(s.scene.day, day + 1);
+        assert_eq!(s.scene.time.as_deref(), Some("07:00"));
+        // Мастер уже назвал утро — сон часы не двигает.
+        s.scene.day += 1;
+        s.scene.time = Some("08:00".into());
+        let today = s.scene.day;
+        s.master_rest(RestKind::Long);
+        assert_eq!((s.scene.day, s.scene.time.as_deref()), (today, Some("08:00")));
+    }
+
+    #[test]
     fn second_long_rest_waits_for_a_day() {
         let mut s = session();
         s.scene.time = Some("22:00".into());
         assert!(s.long_rest_too_soon().is_none());
         s.master_rest(RestKind::Long);
-        s.scene.day += 1;
+        // Сон перевёл часы на утро следующего дня.
         s.scene.time = Some("08:00".into());
         assert!(s.long_rest_too_soon().is_some(), "10 часов спустя — рано");
         s.scene.time = Some("21:00".into());
