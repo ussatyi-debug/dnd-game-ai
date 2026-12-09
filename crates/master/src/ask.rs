@@ -803,6 +803,22 @@ pub(crate) fn split_target(what: &str) -> (String, String) {
     (what.trim().to_string(), String::new())
 }
 
+/// Противник из боя, названный в броске после «:» («спасбросок ЛОВ: Бандит у бочек — …»).
+/// Атака и урон («атака: Булава») называют оружие, а не противника, — их не трогаем.
+fn foe_named(session: &Session, what: &str) -> Option<String> {
+    let combat = session.combat()?;
+    let (head, rest) = what.split_once(':')?;
+    let head = fold(head);
+    if head.starts_with("атак") || head.starts_with("урон") || head.starts_with("лечен")
+    {
+        return None;
+    }
+    let name = rest.split(" — ").next().unwrap_or("").trim();
+    let i = combat.find(name)?;
+    let f = &combat.fighters[i];
+    (f.side != dnd_engine::Side::Party).then(|| f.name.clone())
+}
+
 /// Поле «target» объявления броска, если есть.
 fn opt_target(cmd: &Value) -> Option<String> {
     cmd.get("target")
@@ -830,6 +846,14 @@ pub fn expect_roll(session: &mut Session, cmd: &Value) -> Result<String, String>
         Some(t) => t,
         None => target,
     };
+    // Бросок противника игроку не объявляется (0.11.2, Haiku: «спасбросок ЛОВ: Бандит у бочек»
+    // — игроку показали спасбросок героя).
+    if let Some(foe) = foe_named(session, &what) {
+        return Err(format!(
+            "«{what}» — бросок противника ({foe}): его бросай пулом [[1d20+мод | {what}]]; \
+игрок бросает только за героя"
+        ));
+    }
     let sheet = crate::rolls::hero_roll_at(session, &what, level)?;
     let mut dice = dice_kind(text_of(cmd, "dice"))?;
     // Кубы урона и лечения — по листу (0.11.2: «Священное пламя» на 4 уровне — 2d8 от мастера).
@@ -986,6 +1010,26 @@ mod tests {
 
     fn declare(s: &mut Session, cmd: Value) {
         expect_roll(s, &cmd).unwrap();
+    }
+
+    #[test]
+    fn foe_save_is_not_declared_to_the_player() {
+        let mut s = session();
+        s.start_combat(
+            vec![dnd_engine::NewFighter {
+                name: "Бандит у бочек".into(), ..Default::default()
+            }],
+            false,
+            &[],
+        )
+        .unwrap();
+        let what = "спасбросок ЛОВ: Бандит у бочек — Священное пламя";
+        let err = expect_roll(&mut s, &serde_json::json!({"cmd":"expect_roll","what": what}))
+            .unwrap_err();
+        assert!(err.contains("пулом"), "{err}");
+        assert!(s.expected_roll().is_none());
+        declare(&mut s, serde_json::json!({"cmd":"expect_roll","what":"спасбросок ЛОВ"}));
+        assert!(s.expected_roll().is_some());
     }
 
     #[test]

@@ -200,6 +200,10 @@ fn protocol_line(line: &str) -> Option<String> {
     if t == "***" || t == "* * *" {
         return None;
     }
+    // Одинокая ограда блока команд (0.11.2, Haiku: «```» после команды без начала блока).
+    if t.starts_with("```") && t[3..].chars().all(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
     let word = t.get(..4).is_some_and(|w| w.eq_ignore_ascii_case("roll"));
     let rest = t.get(4..).unwrap_or("");
     if !word || !(rest.is_empty() || rest.starts_with(' ')) {
