@@ -253,6 +253,16 @@ function magicInitiateList(d: Draft, slot: FeatSlot): string | undefined {
 
 // ───────────────────────────── характеристики ─────────────────────────────
 
+/**
+ * Нераспределённые очки покупки характеристик (0.11.2: спутник прошёл шаг со всеми восьмёрками).
+ * Только для нового героя и спутника: при повышении уровня характеристики старые.
+ */
+export function pointBuyLeftIssue(d: Draft): string | null {
+  if (d.abilityMethod !== "point") return null;
+  const left = POINT_BUY_TOTAL - pointsSpent(d.base);
+  return left > 0 ? `Распределите все очки характеристик: осталось ${left} из ${POINT_BUY_TOTAL}` : null;
+}
+
 export function pointsSpent(base: Record<AbilityId, number>): number {
   return ABILITIES.reduce((sum, a) => sum + (POINT_BUY_COST[base[a.id]] ?? 99), 0);
 }

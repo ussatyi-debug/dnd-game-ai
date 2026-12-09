@@ -6,7 +6,7 @@ import worldMap from "../../assets/world-map.webp";
 import { portraitUrl } from "../../data/rules/portraits.ts";
 import { CLASSES } from "../../data/rules/classes/index.ts";
 import { SPECIES } from "../../data/rules/species.ts";
-import { averageHitDie, buildSpec, levelUpDraft, lockIssues, newDraft, portraitKey, resolve, STEPS, stepIssues, TIERS, type Draft, type StepId } from "../../lib/creation.ts";
+import { averageHitDie, buildSpec, levelUpDraft, lockIssues, newDraft, pointBuyLeftIssue, portraitKey, resolve, STEPS, stepIssues, TIERS, type Draft, type StepId } from "../../lib/creation.ts";
 import { QUICK_HEROES, quickDraft, type QuickHero } from "../../lib/quickstart.ts";
 import { validateHero, type RecruitRequest } from "../../lib/engine";
 import { parseSheetFile } from "../../lib/sheetExport";
@@ -98,8 +98,16 @@ export default function CreationWizard({ onClose, onConfirm, companion, levelUp 
     });
 
   const index = steps.findIndex((s) => s.id === step);
+  /** Замечания шага; у нового героя и спутника — и нераспределённые очки характеристик. */
+  const issuesOf = (id: StepId): string[] => {
+    const list = stepIssues(draft, id);
+    const left = levelUp ? null : pointBuyLeftIssue(draft);
+    if (left && id === "abilities") list.push(left);
+    if (left && id === "sheet") list.push(`Характеристики: ${left}`);
+    return list;
+  };
   const issues = useMemo(() => {
-    const list = stepIssues(draft, step);
+    const list = issuesOf(step);
     if (levelUp && step === "sheet" && draft.classId !== levelUp.classes[0]?.id) list.push("При повышении уровня класс не меняется");
     if (levelStart && step === "sheet") list.push(...lockIssues(draft, levelStart.locks));
     return list;
@@ -232,7 +240,7 @@ export default function CreationWizard({ onClose, onConfirm, companion, levelUp 
         </div>
         <nav className="flex gap-1 overflow-x-auto px-2 pb-2" aria-label="Шаги">
           {steps.map((s, i) => {
-            const ready = s.id !== "sheet" && stepIssues(draft, s.id).length === 0;
+            const ready = s.id !== "sheet" && issuesOf(s.id).length === 0;
             return (
               <button
                 key={s.id}
