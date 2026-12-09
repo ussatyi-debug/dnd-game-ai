@@ -341,7 +341,9 @@ export function StatusLine({ details }: { details: SheetDetails }) {
           ))}
           {details.exhaustion > 0 && (
             <span className="rounded border border-fumble/60 px-1.5 py-0.5 text-fumble">
-              Истощение {details.exhaustion}
+              {details.exhaustion >= 6
+                ? "Истощение 6 — смерть"
+                : `Истощение ${details.exhaustion}: −${2 * details.exhaustion} к d20, скорость −${5 * details.exhaustion} фт`}
             </span>
           )}
         </div>

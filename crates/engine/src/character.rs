@@ -189,6 +189,27 @@ impl Character {
         self.abilities.modifier(Ability::Dexterity)
     }
 
+    /// Штраф истощения к тестам d20 по правилам 2024 года: 2 × уровень (0.11.2).
+    pub fn exhaustion_penalty(&self) -> i32 {
+        2 * i32::from(self.profile.exhaustion)
+    }
+
+    /// Строка истощения для мастера и журнала: «истощение 2 (−4 к тестам d20, скорость −10 фт)».
+    pub fn exhaustion_text(&self) -> Option<String> {
+        let level = self.profile.exhaustion;
+        (level > 0).then(|| {
+            if level >= 6 {
+                "истощение 6 — смерть по правилам".to_string()
+            } else {
+                format!(
+                    "истощение {level} (−{} к тестам d20 — уже в итогах движка, скорость −{} фт)",
+                    2 * u32::from(level),
+                    5 * u32::from(level)
+                )
+            }
+        })
+    }
+
     pub fn resources(&self) -> &[ResourcePool] {
         &self.resources
     }
@@ -213,19 +234,22 @@ impl Character {
             if let Some(sc) = self.spellcasting.as_mut() {
                 sc.can_prepare = true;
             }
-            // Длительный отдых возвращает половину костей хитов (не меньше одной).
-            let total: u32 = self.profile.hit_dice.iter().map(|d| d.total).sum();
-            let mut budget = (total / 2).max(1);
+            // Длительный отдых по правилам 2024 года возвращает все потраченные кости хитов
+            // (до 0.11.2 — половину, как в 2014) и снимает 1 уровень истощения.
             for dice in self.profile.hit_dice.iter_mut() {
-                let gained = (dice.total - dice.current).min(budget);
-                dice.current += gained;
-                budget -= gained;
+                dice.current = dice.total;
             }
         }
-        self.resources
+        let mut restored: Vec<String> = self
+            .resources
             .iter_mut()
             .filter_map(|r| r.apply_rest(rest).then(|| r.name().to_string()))
-            .collect()
+            .collect();
+        if rest == RestKind::Long && self.profile.exhaustion > 0 && self.profile.exhaustion < 6 {
+            self.profile.exhaustion -= 1;
+            restored.push(format!("истощение −1 (осталось {})", self.profile.exhaustion));
+        }
+        restored
     }
 
     /// Наступление нового дня: восстанавливает ресурсы «1/день».

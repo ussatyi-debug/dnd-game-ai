@@ -577,7 +577,7 @@ impl Session {
                     self.party
                         .iter()
                         .find(|c| c.id == f.party_id)
-                        .map_or(0, crate::character::Character::initiative)
+                        .map_or(0, |c| c.initiative() - c.exhaustion_penalty())
                 };
                 (f.name.clone(), f.surprised, f.hidden, bonus)
             })
@@ -1861,6 +1861,26 @@ mod tests {
         assert!(note.contains("кость хитов"), "{note}");
         assert_eq!(s.character(&id).unwrap().profile.hit_dice[0].current, before - 1);
         assert_eq!(s.character(&id).unwrap().hit_points.current, 11);
+    }
+
+    #[test]
+    fn exhaustion_2024_lowers_death_saves_and_goes_with_long_rest() {
+        let mut s = session();
+        let id = s.party().iter().find(|c| c.kind == CharacterKind::Player).unwrap().id.clone();
+        s.character_mut(&id).unwrap().set_condition("Истощение 2", true).unwrap();
+        let max = s.character(&id).unwrap().hit_points.max;
+        s.change_hp(&id, crate::master_ops::HpChange::Damage(max * 3)).unwrap();
+        // 12 − 4 = 8: провал.
+        let line = s.death_save(&id, 12).unwrap();
+        assert!(line.contains("12 − 4 (истощение) = 8 — провал"), "{line}");
+        // Длительный отдых: все кости хитов и −1 уровень истощения.
+        s.character_mut(&id).unwrap().profile.hit_dice[0].current = 0;
+        s.master_rest(crate::resource::RestKind::Long);
+        let c = s.character(&id).unwrap();
+        assert_eq!(c.profile.exhaustion, 1);
+        assert_eq!(c.profile.hit_dice[0].current, c.profile.hit_dice[0].total);
+        assert_eq!(c.exhaustion_penalty(), 2);
+        assert!(c.exhaustion_text().unwrap().contains("−2 к тестам d20"));
     }
 
     #[test]

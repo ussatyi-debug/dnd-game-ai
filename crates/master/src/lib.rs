@@ -184,7 +184,7 @@ fn sheet_context(c: &Character, short: bool) -> Value {
         "пассивная_внимательность": d.passive_perception,
         "атаки": attacks,
         "состояния": d.conditions,
-        "истощение": d.exhaustion,
+        "истощение": c.exhaustion_text().map_or(json!(0), |t| json!(t)),
         "кости_хитов": hit_dice,
         "владения": if short { json!("спроси командой query, если понадобятся") } else { json!(d.proficiencies.iter().map(|l| format!("{}: {}", l.kind, l.text)).collect::<Vec<_>>()) },
         "умения": d.features.iter().map(|f| format!("{} ({})", f.name, f.source)).collect::<Vec<_>>(),

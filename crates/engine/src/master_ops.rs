@@ -404,6 +404,8 @@ impl Session {
     /// стабилен, три провала — смерть (мастеру строка, решает он).
     pub fn death_save(&mut self, id: &str, natural: i64) -> Result<String, EngineError> {
         let c = self.character_mut(id)?;
+        // Истощение 2024 уменьшает и спасбросок от смерти (тест d20); 20 и 1 — по кубу (0.11.2).
+        let penalty = i64::from(c.exhaustion_penalty());
         if c.hit_points.current > 0 {
             return Err(EngineError::Combat(format!(
                 "{}: хиты {} — спасбросок от смерти не нужен",
@@ -423,13 +425,13 @@ impl Session {
                 p.death_failures = (p.death_failures + 2).min(3);
                 "натуральная 1 — два провала".to_string()
             }
-            n if n >= 10 => {
+            n if n - penalty >= 10 => {
                 p.death_successes = (p.death_successes + 1).min(3);
-                format!("{n} — успех")
+                format!("{} — успех", total_text(n, penalty))
             }
             n => {
                 p.death_failures = (p.death_failures + 1).min(3);
-                format!("{n} — провал")
+                format!("{} — провал", total_text(n, penalty))
             }
         };
         let mut line = format!("{}: спасбросок от смерти {outcome}", c.name);
@@ -1166,6 +1168,15 @@ impl Session {
             .map(|c| format!("{}: {}", c.name, c.restored.join(", ")))
             .collect();
         (lines, result.xp)
+    }
+}
+
+/// «12» или «12 − 4 (истощение) = 8».
+fn total_text(natural: i64, penalty: i64) -> String {
+    if penalty == 0 {
+        natural.to_string()
+    } else {
+        format!("{natural} − {penalty} (истощение) = {}", natural - penalty)
     }
 }
 

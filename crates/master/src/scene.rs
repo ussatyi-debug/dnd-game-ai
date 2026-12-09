@@ -131,7 +131,7 @@ fn state_lines(session: &Session) -> Vec<(String, String)> {
             if !conditions.is_empty() {
                 conditions.push_str(", ");
             }
-            conditions.push_str(&format!("истощение {}", d.exhaustion));
+            conditions.push_str(&c.exhaustion_text().unwrap_or_default());
         }
         out.push((format!("{id}|состояния"), conditions));
         for r in c.resources() {

@@ -77,8 +77,23 @@ fn target(cmd: &Value) -> Result<Option<(&'static str, i64)>, String> {
 
 /// Модификатор проверки персонажа отряда по его листу: `initiative`, навык (`perception`,
 /// «Внимательность»), спасбросок (`save:dex`) или атака (`attack:Кадило`).
-/// Возвращает имя персонажа, модификатор и подпись броска.
+/// Возвращает имя персонажа, модификатор и подпись броска. Истощение (правила 2024 года:
+/// −2 × уровень к каждому тесту d20) уже вычтено (0.11.2).
 fn check_modifier(
+    session: &Session,
+    who: &str,
+    check: &str,
+) -> Result<(String, i32, String), String> {
+    let (name, modifier, label) = sheet_modifier(session, who, check)?;
+    let penalty = find_character(session, who)
+        .ok()
+        .and_then(|id| session.character(&id).ok().map(dnd_engine::Character::exhaustion_penalty))
+        .unwrap_or(0);
+    Ok((name, modifier - penalty, label))
+}
+
+/// Модификатор по листу без истощения.
+fn sheet_modifier(
     session: &Session,
     who: &str,
     check: &str,
@@ -151,6 +166,8 @@ pub(crate) struct SheetRoll {
     pub d20: bool,
     /// Кубы урона атаки из листа без модификатора («1d8»); пусто для d20.
     pub dice: String,
+    /// Штраф истощения уже вычтен (бросок посчитан через `check_modifier`).
+    pub exhausted: bool,
 }
 
 fn fold(text: &str) -> String {
@@ -444,6 +461,19 @@ fn spell_dice(meta: &dnd_engine::SpellMeta, level: u8, hero_level: u32) -> (Stri
 
 /// Бросок героя, как [`hero_roll`], с кругом ячейки для заклинания (0 — по листу).
 pub(crate) fn hero_roll_at(session: &Session, what: &str, level: u8) -> Result<SheetRoll, String> {
+    let mut roll = sheet_roll(session, what, level)?;
+    // Истощение 2024 — к каждому тесту d20, кроме спасброска от смерти (его считает движок по
+    // кубу) и бросков, уже посчитанных через `check_modifier` (там штраф вычтен) (0.11.2).
+    if roll.d20 && roll.label != "спасбросок от смерти" && !roll.exhausted {
+        if let Some((id, _)) = hero(session) {
+            roll.modifier -=
+                session.character(&id).map_or(0, dnd_engine::Character::exhaustion_penalty);
+        }
+    }
+    Ok(roll)
+}
+
+fn sheet_roll(session: &Session, what: &str, level: u8) -> Result<SheetRoll, String> {
     const HELP: &str = "what — навык («Внимательность»), «спасбросок ЛОВ», характеристика \
 («Сила»), «инициатива», «атака: <оружие или заклинание>», «урон: <оружие или заклинание>», «спасбросок от смерти», \
 «кость хитов»";
@@ -486,6 +516,7 @@ pub(crate) fn hero_roll_at(session: &Session, what: &str, level: u8) -> Result<S
             modifier: 0,
             d20: true,
             dice: String::new(),
+            exhausted: false,
         });
     }
     if w.starts_with("кост") && w.contains("хит") {
@@ -501,6 +532,7 @@ pub(crate) fn hero_roll_at(session: &Session, what: &str, level: u8) -> Result<S
             modifier: c.abilities.modifier(dnd_engine::Ability::Constitution),
             d20: false,
             dice: format!("1d{}", dice.die),
+            exhausted: false,
         });
     }
     let heal = w.starts_with("лечен");
@@ -516,6 +548,7 @@ pub(crate) fn hero_roll_at(session: &Session, what: &str, level: u8) -> Result<S
                 modifier: bonus,
                 d20: false,
                 dice,
+                exhausted: false,
             });
         }
         let (meta, _, default_level, ability) = hero_spell(c, &name).ok_or_else(|| {
@@ -545,6 +578,7 @@ pub(crate) fn hero_roll_at(session: &Session, what: &str, level: u8) -> Result<S
             modifier: bonus,
             d20: false,
             dice,
+            exhausted: false,
         });
     }
     if w.starts_with("атак") || w.starts_with("attack:") {
@@ -557,6 +591,7 @@ pub(crate) fn hero_roll_at(session: &Session, what: &str, level: u8) -> Result<S
                 modifier: bonus,
                 d20: true,
                 dice: String::new(),
+                exhausted: false,
             });
         }
     }
@@ -586,6 +621,7 @@ pub(crate) fn hero_roll_at(session: &Session, what: &str, level: u8) -> Result<S
             modifier: c.skill_total(skill),
             d20: true,
             dice: String::new(),
+            exhausted: false,
         });
     } else if let Some(ability) = words
         .iter()
@@ -599,6 +635,7 @@ pub(crate) fn hero_roll_at(session: &Session, what: &str, level: u8) -> Result<S
             modifier: c.abilities.modifier(ability),
             d20: true,
             dice: String::new(),
+            exhausted: false,
         });
     } else if w.is_ascii() {
         w.clone()
@@ -612,7 +649,7 @@ pub(crate) fn hero_roll_at(session: &Session, what: &str, level: u8) -> Result<S
     } else {
         capitalized(&label)
     };
-    Ok(SheetRoll { label, modifier, d20: true, dice: String::new() })
+    Ok(SheetRoll { label, modifier, d20: true, dice: String::new(), exhausted: true })
 }
 
 /// Герой игрока: id и имя.
@@ -2004,5 +2041,18 @@ mod tests {
         assert_eq!(damage_parts("8d6 огонь"), ("8d6".to_string(), 0));
         assert_eq!(ability_word("силуэт"), None);
         assert_eq!(ability_word("силы"), Some(dnd_engine::Ability::Strength));
+    }
+
+    #[test]
+    fn exhaustion_lowers_every_d20_test_of_the_hero() {
+        let mut s = session();
+        let (id, _) = hero(&s).unwrap();
+        let perception = hero_roll(&s, "Внимательность").unwrap().modifier;
+        let save = hero_roll(&s, "спасбросок МДР").unwrap().modifier;
+        s.set_condition(&id, "Истощение 2", true).unwrap();
+        assert_eq!(hero_roll(&s, "Внимательность").unwrap().modifier, perception - 4);
+        // Спасбросок идёт через лист (check_modifier) — штраф вычтен один раз.
+        assert_eq!(hero_roll(&s, "спасбросок МДР").unwrap().modifier, save - 4);
+        assert_eq!(hero_roll(&s, "спасбросок от смерти").unwrap().modifier, 0);
     }
 }
