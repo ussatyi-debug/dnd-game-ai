@@ -183,8 +183,11 @@ async function runCase(c: Case, run: number): Promise<Result> {
     raw,
   };
   try {
-    if (c.setup.length) {
-      const block = "```engine\n" + c.setup.map((s) => JSON.stringify(s)).join("\n") + "\n```";
+    // Объявленный бросок героя — после инициативы: она сама объявляется и снимает прежний.
+    const asks = c.setup.filter((s) => s.cmd === "expect_roll");
+    const setup = c.setup.filter((s) => s.cmd !== "expect_roll");
+    if (setup.length) {
+      const block = "```engine\n" + setup.map((s) => JSON.stringify(s)).join("\n") + "\n```";
       const prep = engine.call<{ actions: Action[] }>({ cmd: "master_apply", text: `Подготовка.\n${block}`, rolled: [], player: "" });
       const failed = prep.actions.filter((a) => !a.ok);
       if (failed.length) throw new Error(`подготовка: ${failed.map((a) => a.summary).join("; ")}`);
@@ -194,6 +197,10 @@ async function runCase(c: Case, run: number): Promise<Result> {
       engine.call({ cmd: "master_apply", text: '```engine\n{"cmd":"expect_roll","what":"инициатива"}\n```', rolled: [], player: "" });
       engine.call({ cmd: "master_context", query: `d20: ${c.heroInitiative}`, kbExtra: "", twoStep: false, shortSheet: false, narration: "normal" });
       engine.call({ cmd: "master_apply", text: "Очередь боя записана.", rolled: [], player: `d20: ${c.heroInitiative}` });
+    }
+    if (asks.length) {
+      const block = "```engine\n" + asks.map((s) => JSON.stringify(s)).join("\n") + "\n```";
+      engine.call({ cmd: "master_apply", text: `Бросайте.\n${block}`, rolled: [], player: "" });
     }
     const req = engine.call<{ system: string; turn: string }>({
       cmd: "master_context",

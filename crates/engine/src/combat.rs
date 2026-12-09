@@ -52,7 +52,19 @@ pub enum FighterStatus {
 impl FighterStatus {
     pub fn parse(text: &str) -> Option<Self> {
         match text.trim().to_lowercase().as_str() {
-            "active" | "в бою" => Some(Self::Active),
+            // Состояние словами («ранен», «при смерти») — боец ещё в бою (0.12.0, прогон: Haiku
+            // отмечал «ранен» командой set, отказ стоил запроса на исправление).
+            "active"
+            | "в бою"
+            | "ранен"
+            | "ранена"
+            | "тяжело ранен"
+            | "тяжело ранена"
+            | "при смерти"
+            | "цел"
+            | "цела"
+            | "wounded"
+            | "bloodied" => Some(Self::Active),
             "down" | "unconscious" | "без сознания" => Some(Self::Down),
             "dead" | "killed" | "мёртв" | "мертв" | "мертва" | "мёртва" | "убит" => {
                 Some(Self::Dead)
