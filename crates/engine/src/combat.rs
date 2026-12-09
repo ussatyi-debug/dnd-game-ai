@@ -563,12 +563,24 @@ impl Session {
     /// 0); застигнутый врасплох — с помехой, скрытый — с преимуществом. Строки «имя — N».
     fn roll_missing_initiative(&mut self) -> Vec<String> {
         let Some(combat) = self.combat.as_ref() else { return Vec::new() };
+        // Спутники отряда — тоже (0.11.2: Йост мог остаться без инициативы), модификатор — из листа.
+        let player = self.player_id();
         let missing: Vec<(String, bool, bool, i32)> = combat
             .fighters
             .iter()
-            .filter(|f| f.status == FighterStatus::Active && f.party_id.is_empty())
+            .filter(|f| f.status == FighterStatus::Active && f.party_id != player)
             .filter(|f| self.initiative_of(&f.name).is_none())
-            .map(|f| (f.name.clone(), f.surprised, f.hidden, f.initiative_bonus))
+            .map(|f| {
+                let bonus = if f.party_id.is_empty() {
+                    f.initiative_bonus
+                } else {
+                    self.party
+                        .iter()
+                        .find(|c| c.id == f.party_id)
+                        .map_or(0, crate::character::Character::initiative)
+                };
+                (f.name.clone(), f.surprised, f.hidden, bonus)
+            })
             .collect();
         let mut out = Vec::new();
         for (name, surprised, hidden, bonus) in missing {
@@ -1817,7 +1829,9 @@ mod tests {
         let note = s.apply_hero_roll().unwrap();
         assert!(note.contains("брошена движком"), "{note}");
         assert!(s.initiative_of("Бандит").is_some() && s.initiative_of("Вор").is_some());
-        assert_eq!(s.initiative_order().len(), 3);
+        // Спутники в бою — тоже с инициативой (модификатор из листа).
+        let fighters = s.combat().unwrap().fighters.len();
+        assert_eq!(s.initiative_order().len(), fighters);
     }
 
     #[test]

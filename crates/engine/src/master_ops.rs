@@ -1052,7 +1052,7 @@ impl Session {
         self.turn_damage = false;
     }
 
-    fn player_id(&self) -> String {
+    pub(crate) fn player_id(&self) -> String {
         self.party
             .iter()
             .find(|c| c.kind == crate::character::CharacterKind::Player)
