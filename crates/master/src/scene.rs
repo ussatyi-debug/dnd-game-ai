@@ -608,6 +608,27 @@ pub fn attack_signs(player_text: &str) -> bool {
     .any(|w| t.contains(w))
 }
 
+/// Напоминание о пометке опыта за окончившийся бой: опыт по бестиарию — уже очками, с долей на
+/// каждого члена отряда (раньше подсказка звала очки опыта «ПО»).
+fn battle_xp_reminder(session: &Session) -> String {
+    let party = u32::try_from(session.party().len()).unwrap_or(1).max(1);
+    let hint = match session.combat_xp_hint() {
+        0 => String::new(),
+        xp => {
+            let each = xp / party;
+            format!(
+                " (по бестиарию за противников всего {xp} опыта — по {each} на каждого из \
+{party}: {{\"cmd\":\"xp_note\",\"text\":\"за что\",\"xp\":{each}}})"
+            )
+        }
+    };
+    format!(
+        "бой окончен — оставь пометку опыта xp_note за противников: опыт по их опасности (ПО) по \
+таблице из кодекса{hint}; бегство и переговоры тоже засчитываются по замыслу сцены. За проверки \
+навыков опыт не даётся"
+    )
+}
+
 /// Сколько значений каждого куба движок кладёт в пул хода.
 pub const POOL_PER_DIE: usize = 8;
 
@@ -710,15 +731,7 @@ fn turn_message(
         ));
     }
     if session.battle_unrewarded() {
-        let hint = match session.combat_xp_hint() {
-            0 => String::new(),
-            xp => format!(" (по бестиарию за противников всего {xp} ПО)"),
-        };
-        reminders.push(format!(
-            "бой окончен — оставь пометку опыта xp_note за противников: опыт по их опасности (ПО) по таблице \
-из кодекса{hint}, поделённый на членов отряда; бегство и переговоры тоже засчитываются по замыслу сцены. \
-За проверки навыков опыт не даётся"
-        ));
+        reminders.push(battle_xp_reminder(session));
     }
     let ooc = out_of_game(player_text);
     if !session.in_combat() && !ooc {
@@ -1134,6 +1147,11 @@ pub fn update_request(
     let met = session.named_unknown(narration);
     if !met.is_empty() {
         reminders.push(met_reminder(&met));
+    }
+    // Бой окончен, а пометки опыта нет — и во втором шаге (0.11.2: Haiku закрыл бой
+    // переговорами и опыт не отметил ни в этом, ни в следующем ходу).
+    if session.battle_unrewarded() {
+        reminders.push(battle_xp_reminder(session));
     }
     let system = format!(
         r#"Ты — модуль учёта игрового движка D&D. Мастер уже рассказал ход игроку. Твоя задача — перевести рассказ в команды движка, чтобы состояние игры совпало с рассказом. Сам ничего не придумывай.

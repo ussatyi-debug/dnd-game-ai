@@ -652,7 +652,7 @@ fn hero_damage_label(session: &Session, actor: &str) -> Option<String> {
     if session.party().iter().any(|c| fold(&c.name).starts_with(&fold(actor))) {
         return None;
     }
-    let roll = hero_roll(session, &format!("урон: {actor}")).ok()?;
+    let roll = hero_roll_at(session, &format!("урон: {actor}"), 0).ok()?;
     // Название целиком, а не по основе: «урон: Арбалетчик» — не «Лёгкий арбалет» героя.
     let name = fold(roll.label.split_once(':').map_or(roll.label.as_str(), |(_, n)| n));
     let name = name.split(" (").next().unwrap_or("").trim().to_string();
