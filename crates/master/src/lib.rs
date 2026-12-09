@@ -20,8 +20,8 @@ mod timeline;
 
 pub use ask::player_roll_line;
 pub use directives::{
-    apply_directives, apply_repair, narration_parts, out_of_game_reply, repair_request, scene_now,
-    strip_directives, MasterAction, MasterTurn,
+    apply_directives, apply_repair, narration_parts, narration_rolls, out_of_game_reply,
+    repair_request, scene_now, strip_directives, MasterAction, MasterTurn,
 };
 pub use rolls::{
     fabricated_rolls, fabricated_rolls_for, has_roll_requests, resolve_pool, rolled_faces,

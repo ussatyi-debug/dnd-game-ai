@@ -445,6 +445,22 @@ pub fn narration_parts(text: &str) -> (String, String, bool) {
     (clean_reply(&prose), written, no_changes && lines.is_empty())
 }
 
+/// Двухшаговый ход: бросок игрока (`expect_roll`), объявленный в рассказе, движок объявляет
+/// сразу, не дожидаясь второго шага (0.11.2, Haiku: рассказ просил атаку молотом и прислал
+/// expect_roll, второй шаг вернул пустой список — игрок не знал, что бросать). Команда второго
+/// шага заменит это объявление; остальные команды рассказа выполняет только второй шаг.
+pub fn narration_rolls(session: &mut Session, written: &str) {
+    let (_, blocks) = split(written);
+    for cmd in blocks.iter().flat_map(|b| commands(b)).filter_map(Result::ok) {
+        if cmd.get("cmd").and_then(Value::as_str) != Some("expect_roll") {
+            continue;
+        }
+        if let Ok(line) = crate::ask::expect_roll(session, &cmd) {
+            session.log(format!("{line} — из рассказа мастера"));
+        }
+    }
+}
+
 /// Команды блока: JSON-объект на строку или JSON-массив целиком.
 pub(crate) fn commands(block: &str) -> Vec<Result<Value, String>> {
     let trimmed = block.trim();
@@ -1468,6 +1484,15 @@ mod tests {
 
     fn session() -> Session {
         Session::demo(Xoshiro256::from_seed(5))
+    }
+
+    #[test]
+    fn narration_roll_is_declared_before_the_update_step() {
+        let mut s = session();
+        let reply = "Молот летит к вору. Бросьте атаку.\n```engine\n{\"cmd\":\"expect_roll\",\"what\":\"Внимательность\"}\n{\"cmd\":\"xp\",\"each\":50}\n```";
+        let (_, written, _) = narration_parts(reply);
+        narration_rolls(&mut s, &written);
+        assert_eq!(s.expected_roll().map(|r| r.what.as_str()), Some("Внимательность"));
     }
 
     #[test]

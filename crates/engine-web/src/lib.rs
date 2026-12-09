@@ -360,6 +360,7 @@ fn dispatch(session: &mut Session, request: Request) -> Result<Value, String> {
             }
             let (text, written, no_changes) = dnd_master::narration_parts(&text);
             session.note_met_in_narration(&text);
+            dnd_master::narration_rolls(session, &written);
             Ok(json!({
                 "text": text,
                 "written": written,

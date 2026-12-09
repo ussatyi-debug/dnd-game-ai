@@ -1114,6 +1114,7 @@ async fn ai_chat(
             return Ok(reply);
         }
         lock(&session)?.note_met_in_narration(&text);
+        dnd_master::narration_rolls(&mut *lock(&session)?, &written);
         reply.fabricated =
             dnd_master::fabricated_rolls_for(&*lock(&session)?, &text, &engine_faces, &player_text);
         reply.text = text;
