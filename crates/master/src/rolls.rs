@@ -1343,6 +1343,37 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
     PoolTurn { text: out, rolls, commands, refused }
 }
 
+/// Основы слов (первые 5 букв слов от 5 букв) — для сравнения частей хода.
+fn round_stems(text: &str) -> std::collections::BTreeSet<String> {
+    text.to_lowercase()
+        .replace('ё', "е")
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|w| w.chars().count() >= 5)
+        .map(|w| w.chars().take(5).collect())
+        .collect()
+}
+
+/// Рассказ хода из частей до запросов бросков и продолжения: часть, которую продолжение
+/// пересказывает (больше половины её основ слов снова в продолжении), не показывается (0.11.2,
+/// Haiku после roll_total рассказал удар молотом второй раз). То же — `joinRounds` интерфейса.
+pub fn join_rounds(prose: &[String], last: &str) -> String {
+    let after = round_stems(last);
+    let mut parts: Vec<&str> = prose
+        .iter()
+        .map(String::as_str)
+        .filter(|part| {
+            let own = round_stems(part);
+            if own.len() < 8 {
+                return true;
+            }
+            let repeated = own.iter().filter(|s| after.contains(*s)).count();
+            repeated * 2 < own.len()
+        })
+        .collect();
+    parts.push(last);
+    parts.into_iter().filter(|p| !p.trim().is_empty()).collect::<Vec<_>>().join("\n\n")
+}
+
 /// Имя участника из подписи «инициатива: Арбалетчик».
 fn initiative_name(label: &str) -> Option<&str> {
     let rest = label
@@ -1586,6 +1617,19 @@ mod tests {
         );
         assert!(again.actions[0].summary.contains("уже записан"), "{:?}", again.actions);
         assert_eq!(s.character("pc.nikis").unwrap().hit_points.current, after.current);
+    }
+
+    #[test]
+    fn retold_round_is_shown_once() {
+        let first =
+            "Молот срывается с места и бьёт головореза в раненое плечо. Тот роняет арбалет \
+и отступает к проёму, держась за руку. Золотой молот зависает над мостовой.";
+        let last = "Молот срывается с места и с глухим звоном бьёт головореза в раненое плечо. \
+Тот роняет арбалет, падает на колено у проёма. Молот зависает над мостовой.";
+        assert_eq!(join_rounds(&[first.to_string()], last), last);
+        let other = "Стражник у ворот поднимает фонарь и долго смотрит на дорогу, где пылит \
+телега торговца солью из соседней деревни.";
+        assert_eq!(join_rounds(&[other.to_string()], last), format!("{other}\n\n{last}"));
     }
 
     #[test]

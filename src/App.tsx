@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { gamePrefs, readySignal } from "./lib/gamePrefs";
-import { rollAskLine, rollQueue, xpLines, type QueueItem } from "./lib/rolls";
+import { joinRounds, rollAskLine, rollQueue, xpLines, type QueueItem } from "./lib/rolls";
 import CharacterSheetPanel from "./components/CharacterSheetPanel";
 import ChatPanel, { LIVE_ID, type ChatMessage, type MasterMode } from "./components/ChatPanel";
 import DiceDrawer from "./components/DiceDrawer";
@@ -936,7 +936,8 @@ export default function App() {
       .then(async (text) => {
         brokenTail = prose.length > 0 && !hasProse(text);
         // Выражения пула [[1d8+3]]: движок считает итог из кубов хода и подставляет числом.
-        const pooled = await masterPool([...prose, text].filter(Boolean).join("\n\n"), !twoStep);
+        // Часть до запроса броска, которую продолжение пересказало, — не дважды (0.11.2).
+        const pooled = await masterPool(joinRounds(prose, text), !twoStep);
         rolled.push(...pooled.rolls);
         if (pooled.commands) carried += `${pooled.commands}\n`;
         const full = pooled.text;

@@ -173,3 +173,26 @@ export function rollQueue(e: { what: string; dice: string; mode: string; count: 
   }
   return out;
 }
+
+/** Основы слов абзаца (первые 5 букв слов от 5 букв) — для сравнения частей хода. */
+function stems(text: string): Set<string> {
+  const words = text.toLowerCase().replace(/ё/g, "е").match(/[а-яa-z]{5,}/g) ?? [];
+  return new Set(words.map((w) => w.slice(0, 5)));
+}
+
+/**
+ * Рассказ хода из частей до запросов бросков и продолжения. Часть, которую продолжение
+ * пересказывает (больше половины её основ слов снова есть в продолжении), не показывается
+ * (0.11.2, Haiku: после roll_total рассказал удар молотом второй раз). То же — `join_rounds`
+ * движка (Tauri).
+ */
+export function joinRounds(prose: string[], last: string): string {
+  const after = stems(last);
+  const kept = prose.filter((part) => {
+    const own = [...stems(part)];
+    if (own.length < 8) return true;
+    const repeated = own.filter((s) => after.has(s)).length;
+    return repeated * 2 < own.length;
+  });
+  return [...kept, last].filter(Boolean).join("\n\n");
+}

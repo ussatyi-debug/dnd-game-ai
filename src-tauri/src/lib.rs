@@ -1061,11 +1061,8 @@ async fn ai_chat(
         }
         break reply;
     };
-    let mut full = prose.join("\n\n");
-    if !full.is_empty() {
-        full.push_str("\n\n");
-    }
-    full.push_str(&reply.text);
+    // Часть до запроса броска, которую продолжение пересказало, — не дважды (0.11.2).
+    let mut full = dnd_master::join_rounds(&prose, &reply.text);
     reply.prompt_tokens = prompt_tokens;
     reply.cached_tokens = cached_tokens;
     reply.cache_write_tokens = cache_write_tokens;
