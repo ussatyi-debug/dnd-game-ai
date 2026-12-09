@@ -1159,6 +1159,8 @@ impl Session {
         }
         let parent = draft.parent.as_deref().map(|p| self.resolve_parent(Some(p)));
         let day = self.scene.day;
+        let here = self.scene.location.clone();
+        let described = draft.summary.is_some() || draft.text.is_some();
         let result = (|| {
             let card = self
                 .custom_cards
@@ -1192,6 +1194,21 @@ impl Session {
                 let g = g.trim();
                 next.group = (!g.is_empty()).then(|| g.to_string());
             }
+            // Пленника увели: мастер пишет «передан … в караульной Третьего пирса» в сводке,
+            // а «Где» не трогает — [ПЛЕННИКИ] показывал старое место (0.11.2, Haiku). Место сцены,
+            // названное в новой сводке, становится «Где».
+            if draft.facts.is_none()
+                && next.section == "prisoners"
+                && described
+                && Self::names_place(&format!("{} {}", next.summary, next.text), &here)
+            {
+                match next.facts.iter_mut().find(|f| f.label == "Где") {
+                    Some(f) => f.value = here.clone(),
+                    None => {
+                        next.facts.push(CardFact { label: "Где".into(), value: here.clone() })
+                    }
+                }
+            }
             if let Some(f) = draft.facts {
                 next.facts = f;
             }
@@ -1220,6 +1237,23 @@ impl Session {
             || format!("карточка «{id}»"),
         )
         .map(|_| ())
+    }
+
+    /// Текст называет место: каждое слово названия места (от 4 букв) есть в тексте по началу
+    /// (5 букв): «в караульной Третьего пирса» ↔ «Караульная Третьего пирса».
+    fn names_place(text: &str, place: &str) -> bool {
+        let fold = |w: &str| w.to_lowercase().replace('ё', "е");
+        let words: Vec<String> = text
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(fold)
+            .collect();
+        let stems: Vec<String> = place
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.chars().count() >= 4)
+            .map(|w| fold(w).chars().take(5).collect())
+            .collect();
+        !stems.is_empty() && stems.iter().all(|s| words.iter().any(|w| w.starts_with(s.as_str())))
     }
 
     /// Дополнение встроенной карточки: файл базы не меняется, новое о карточке становится

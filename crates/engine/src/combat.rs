@@ -1604,6 +1604,16 @@ mod tests {
         let names: Vec<&str> = s.prisoners().iter().map(|c| c.title.as_str()).collect();
         assert_eq!(names, vec!["Вор", "Громила"]);
         assert!(s.prisoners()[0].summary.contains("сдался"), "{}", s.prisoners()[0].summary);
+        // Пленника увели: сводка называет место сцены — «Где» следует за ней.
+        let id = s.prisoners()[0].id.clone();
+        s.scene.location = "Караульная Третьего пирса".into();
+        let draft = crate::knowledge::CardDraft {
+            summary: Some("сдался; передан сержанту в караульной Третьего пирса".into()),
+            ..Default::default()
+        };
+        s.update_card(&id, draft).unwrap();
+        let card = s.prisoners().into_iter().find(|c| c.id == id).unwrap();
+        assert_eq!(card.facts[0].value, "Караульная Третьего пирса");
     }
 
     #[test]
