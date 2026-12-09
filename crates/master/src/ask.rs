@@ -440,9 +440,10 @@ pub fn roll_line(roll: &PlayerRoll) -> String {
     if roll.given_total {
         return format!(
             "[БРОСОК ИГРОКА] {}{mode} — итог {} (игрок назвал итог с модификатором; к итогу \
-ничего не прибавляй)",
+ничего не прибавляй){}",
             roll.label,
-            roll.total()
+            roll.total(),
+            check_hint(roll)
         );
     }
     let list = |v: &[i32]| v.iter().map(i32::to_string).collect::<Vec<_>>().join(", ");
@@ -481,11 +482,30 @@ pub fn roll_line(roll: &PlayerRoll) -> String {
     };
     format!(
         "[БРОСОК ИГРОКА] {}{mode} — итог {}{natural} (модификатор {:+} уже прибавлен; к итогу \
-ничего не прибавляй)",
+ничего не прибавляй){}",
         roll.label,
         roll.total(),
-        roll.modifier
+        roll.modifier,
+        check_hint(roll)
     )
+}
+
+/// Подсказка к итогу проверки или спасброска (0.11.2, Haiku при Проницательности 4 рассказал
+/// много нового): КС мастер решает сам, но итог ниже 10 — провал при любой обычной КС, 20 и
+/// выше — успех почти при любой.
+fn check_hint(roll: &PlayerRoll) -> String {
+    let label = fold(&roll.label);
+    let not_check = ["атак", "урон", "лечен", "инициатив", "кост", "спасбросок от смерт"];
+    if !roll.d20 || not_check.iter().any(|w| label.starts_with(w)) {
+        return String::new();
+    }
+    match roll.total() {
+        t if t <= 9 => ". Итог ниже 10 — провал при любой обычной КС: герой не узнаёт и не \
+добивается ничего сверх очевидного"
+            .into(),
+        t if t >= 20 => ". Итог 20+ — успех почти при любой КС".into(),
+        _ => ". Сравни с КС, решённой до броска: лёгкая 10, средняя 15, трудная 20".into(),
+    }
 }
 
 /// Итог броска игрока этого хода для лога лотка: «Внимательность: 14 +7 = 21».
@@ -1014,6 +1034,21 @@ mod tests {
     }
 
     #[test]
+    fn check_total_gets_a_hint() {
+        let roll = |label: &str, die: i32| PlayerRoll {
+            label: label.into(),
+            dice: vec![die],
+            modifier: 0,
+            d20: true,
+            ..Default::default()
+        };
+        assert!(roll_line(&roll("Проницательность", 4)).contains("провал при любой"));
+        assert!(roll_line(&roll("Проницательность", 20)).contains("успех почти"));
+        assert!(roll_line(&roll("спасбросок ЛОВ", 14)).contains("Сравни с КС"));
+        assert!(!roll_line(&roll("атака: Булава", 4)).contains("КС"));
+    }
+
+    #[test]
     fn foe_save_is_not_declared_to_the_player() {
         let mut s = session();
         s.start_combat(
@@ -1069,15 +1104,13 @@ mod tests {
         let p = perception(&s);
         let (ask, text) = prepare(&s, "19 внимательность");
         assert!(ask.roll.is_some());
-        assert_eq!(
-            text,
-            format!(
-                "[БРОСОК ИГРОКА] Внимательность — итог {} (модификатор {:+} уже прибавлен; к итогу \
+        let expected = format!(
+            "[БРОСОК ИГРОКА] Внимательность — итог {} (модификатор {:+} уже прибавлен; к итогу \
 ничего не прибавляй)",
-                19 + p,
-                p
-            )
+            19 + p,
+            p
         );
+        assert!(text.starts_with(&expected), "{text}");
         let (_, text) =
             prepare(&s, "Осторожно заглядываю за угол и прислушиваюсь, внимательность 14");
         assert!(text.contains("Внимательность — итог"), "{text}");
