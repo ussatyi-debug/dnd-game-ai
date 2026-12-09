@@ -1086,17 +1086,34 @@ impl Session {
         if self.scene.mood == Mood::Battle {
             self.scene.mood = Mood::Calm;
         }
+        let hp_before: Vec<(String, u32)> =
+            self.party.iter().map(|c| (c.id.clone(), c.hit_points.current)).collect();
         let result = self.take_rest(kind);
         let label = match kind {
             RestKind::Short => "Короткий отдых",
             RestKind::Long => "Длительный отдых",
         };
         let restored: usize = result.characters.iter().map(|c| c.restored.len()).sum();
+        // Хиты отдых тоже вернул — строка «ресурсы и так полны» при 9 → 35 хитах путала (0.11.2).
+        let healed: Vec<String> = self
+            .party
+            .iter()
+            .filter_map(|c| {
+                let (_, was) = hp_before.iter().find(|(id, _)| *id == c.id)?;
+                (c.hit_points.current > *was)
+                    .then(|| format!("{} {was} → {}", c.name, c.hit_points.current))
+            })
+            .collect();
+        let hp = if healed.is_empty() {
+            String::new()
+        } else {
+            format!("; хиты: {}", healed.join(", "))
+        };
         // «— 0» читалось как ошибка (0.11.2).
         if restored == 0 {
-            self.log(format!("{label}: ресурсы и так полны"));
+            self.log(format!("{label}: ресурсы и так полны{hp}"));
         } else {
-            self.log(format!("{label}: восстановлено ресурсов — {restored}"));
+            self.log(format!("{label}: восстановлено ресурсов — {restored}{hp}"));
         }
         let lines = result
             .characters

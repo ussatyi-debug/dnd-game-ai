@@ -1182,7 +1182,7 @@ impl Session {
                 layer: Some("master".into()),
                 section: Some("prisoners".into()),
                 title: Some(name),
-                summary: Some(format!("{how} в бою ({place}, День {today})")),
+                summary: Some(format!("взят после боя ({place}, День {today}): {how}")),
                 facts: Some(vec![crate::knowledge::CardFact {
                     label: "Где".into(),
                     value: place.clone(),
