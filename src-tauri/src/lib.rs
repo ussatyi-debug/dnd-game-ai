@@ -1113,6 +1113,7 @@ async fn ai_chat(
             reply.pending_update = false;
             return Ok(reply);
         }
+        let text = dnd_master::without_hero_lines(&*lock(&session)?, &text);
         lock(&session)?.note_met_in_narration(&text);
         dnd_master::narration_rolls(&mut *lock(&session)?, &written);
         reply.fabricated =
