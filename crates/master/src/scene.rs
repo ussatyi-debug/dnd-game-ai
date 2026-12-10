@@ -651,10 +651,12 @@ fn scene_now_lines(session: &Session) -> Vec<String> {
             } else {
                 String::new()
             };
-            let away = if c.location == scene.location {
+            // Не с героем — прямо: «, не здесь — …» (0.12.0, тест на Sonnet: Корвус остался у
+            // звонницы обители, а в допросе дома «стоит у лестницы с доской»).
+            let away = if session.same_place(&c.location, &scene.location) {
                 String::new()
             } else {
-                format!(", {}", c.location)
+                format!(", не здесь — {} (в сцене его нет)", c.location)
             };
             format!("{} [{}] хиты {}/{}{temp}{away}", c.name, c.id, hp.current, hp.max)
         })
