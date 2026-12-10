@@ -650,7 +650,13 @@ pub fn prepare(session: &Session, player_text: &str) -> (TurnAsk, String) {
                 .iter()
                 .filter_map(|f| {
                     let (base, n) = f.name.trim().rsplit_once(' ')?;
-                    Some((fold(base).chars().take(4).collect(), n.parse().ok()?))
+                    // Основа без окончания: «Гуль» → «гул» (в заявке — «Гуля», «Гулю»).
+                    let base = fold(base);
+                    let stem = base
+                        .trim_end_matches(['ь', 'ъ', 'а', 'я', 'о', 'е', 'и', 'ы', 'у', 'ю', 'й']);
+                    let stem: String = stem.chars().take(4).collect();
+                    (stem.chars().count() >= 3).then_some(())?;
+                    Some((stem, n.parse().ok()?))
                 })
                 .collect()
         })
