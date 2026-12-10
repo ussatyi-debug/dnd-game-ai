@@ -429,8 +429,9 @@ impl Session {
         let actor_fallen = fallen(&actor);
         let lower = fold(rest);
         if lower.starts_with("жд") || lower.starts_with("пропуск") {
-            let pi = pi?;
-            if let Some(p) = self.prepared.as_mut() {
+            // Боец без готовых атак (фамильяр) — «ждёт» тоже метка, а не текст: игрок видел
+            // «Юссач: ждёт» (0.12.0, тест на Sonnet).
+            if let (Some(pi), Some(p)) = (pi, self.prepared.as_mut()) {
                 p.fighters[pi].waited = true;
             }
             return Some(Ok(PreparedHit {
@@ -950,6 +951,15 @@ mod tests {
         let lines = s.prepared_fill("Корвус уходит в тень у бочек. Никис, ваш ход.");
         assert!(!lines.iter().any(|l| l.starts_with("Корвус")), "{lines:?}");
         assert!(s.prepared_missing().0.is_empty());
+    }
+
+    #[test]
+    fn waiting_label_of_a_fighter_without_attacks_is_still_a_label() {
+        let mut s = session();
+        s.start_combat(vec![troll()], false, &[]).unwrap();
+        s.prepare_attacks();
+        let hit = s.resolve_prepared("Кто-то без атак: ждёт").unwrap().unwrap();
+        assert!(hit.text.is_empty());
     }
 
     #[test]
