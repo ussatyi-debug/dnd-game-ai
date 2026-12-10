@@ -1152,6 +1152,14 @@ impl Session {
         self.ensure_draft_combat(name);
         if self.initiative_of(name).is_none() && !name.trim().is_empty() {
             self.initiative.push((name.trim().to_string(), value));
+            let key = name.trim().to_lowercase().replace('ё', "е");
+            let hero = self.party.iter().any(|c| {
+                c.kind == CharacterKind::Player && crate::prepared::same_name(&c.name, &key)
+            });
+            let turn = self.master_turn;
+            if let Some(c) = self.combat.as_mut().filter(|_| hero) {
+                c.hero_init_turn.get_or_insert(turn);
+            }
         }
     }
 

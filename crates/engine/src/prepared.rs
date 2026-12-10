@@ -746,8 +746,12 @@ impl Session {
         let (mut silent, _) = self.prepared_missing();
         // Первый раунд: до первого хода героя ходят только те, чья инициатива выше (прогон 0.12.0:
         // герой с инициативой 18 — тролли ещё не ходили, повтор был ложным).
-        let first_round =
-            self.combat.as_ref().is_some_and(|c| self.master_turn <= c.opened_turn + 1);
+        // Проверка идёт после хода (счётчик уже +1): первый раунд — ответ на ход, в котором
+        // записана инициатива героя; без неё — ход открытия боя.
+        let first_round = self
+            .combat
+            .as_ref()
+            .is_some_and(|c| self.master_turn <= c.hero_init_turn.unwrap_or(c.opened_turn) + 1);
         if first_round {
             let order = self.initiative_order();
             let hero = self.party.iter().find(|c| c.kind == CharacterKind::Player)?;
@@ -966,6 +970,18 @@ mod tests {
         let note = s.prepared_reask("Никис, ваш ход.").unwrap();
         assert!(note.contains("Тролль —") || note.contains("сходили: Тролль "), "{note}");
         assert!(!note.contains("Тролль 2") && !note.contains("Корвус"), "{note}");
+        // Бой открыт ходом раньше броска инициативы героя (хозяин дома, 0.12.0): ответ на бросок —
+        // ещё первый раунд; следующий ход — уже нет.
+        let mut s = session();
+        s.start_combat(vec![troll()], false, &[]).unwrap();
+        s.master_turn += 2;
+        s.note_initiative(&hero, 21);
+        s.note_initiative("Тролль", 19);
+        s.master_turn += 1;
+        s.prepare_attacks();
+        assert!(s.prepared_reask("Никис, ваш ход.").is_none());
+        s.master_turn += 1;
+        assert!(s.prepared_reask("Никис, ваш ход.").unwrap().contains("Тролль"));
         // Без инициативы героя в первом раунде — не переспрашиваем.
         let mut s = session();
         s.start_combat(vec![troll()], false, &[]).unwrap();
