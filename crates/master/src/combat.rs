@@ -407,6 +407,9 @@ pub(crate) fn run_combat(session: &mut Session, cmd: &Value) -> Result<String, S
             let status = FighterStatus::parse(status).ok_or_else(|| {
                 format!("неизвестное состояние «{status}»: active, down, dead, fled, surrendered")
             })?;
+            if let Some(refusal) = unfelled(session, name, status, text(s, "by")) {
+                return Err(refusal);
+            }
             lines.push(session.set_fighter(name, status).map_err(|e| e.to_string())?);
         }
         return Ok(lines.join("; "));
@@ -444,6 +447,35 @@ pub(crate) fn run_combat(session: &mut Session, cmd: &Value) -> Result<String, S
     }
     Err("у combat нужно одно из полей: \"start\":true с \"foes\", \"add\", \"set\", \"end\":true"
         .into())
+}
+
+/// Противник с уроном, у которого по счёту движка осталось больше половины хитов, «без сознания»
+/// или «мёртв» по слову мастера — отказ (0.12.0, тест на Sonnet: маг с 50 из 81 хитов «больше не
+/// встанет» после 31 урона). Свалило заклинание или эффект — `"by"` с его названием.
+fn unfelled(
+    session: &Session,
+    name: &str,
+    status: FighterStatus,
+    by: Option<&str>,
+) -> Option<String> {
+    if !matches!(status, FighterStatus::Down | FighterStatus::Dead)
+        || by.is_some_and(|b| !b.trim().is_empty())
+    {
+        return None;
+    }
+    let combat = session.combat()?;
+    let f = &combat.fighters[combat.find(name)?];
+    let max = i64::from(f.hp_max.filter(|m| *m > 0)?);
+    let left = f.hp_left()?;
+    if f.side != Side::Foe || f.status != FighterStatus::Active || f.damage == 0 || left * 2 <= max
+    {
+        return None;
+    }
+    Some(format!(
+        "у «{}» ещё {left} из {max} хитов — урон его не свалил: в рассказе он ранен и на ногах. \
+Свалило заклинание или эффект — set ещё раз с \"by\":\"название\"",
+        f.name
+    ))
 }
 
 #[cfg(test)]
@@ -530,6 +562,22 @@ mod tests {
                 .unwrap();
         assert!(end.contains("рабочие сбежали"));
         assert!(s.combat().is_none());
+        // Ранен уроном, больше половины хитов — «без сознания» по слову мастера не берётся.
+        run_combat(
+            &mut s,
+            &json!({"cmd":"combat","start":true,"foes":[{"name":"Маг","ac":15,"hp":81}]}),
+        )
+        .unwrap();
+        s.note_combat_roll(dnd_engine::CombatRollKind::Damage, "Стрелок", "Маг", 31, "урон 31");
+        let err = run_combat(&mut s, &json!({"cmd":"combat","set":{"name":"Маг","status":"down"}}))
+            .unwrap_err();
+        assert!(err.contains("50 из 81"), "{err}");
+        run_combat(
+            &mut s,
+            &json!({"cmd":"combat","set":{"name":"Маг","status":"down","by":"Сон"}}),
+        )
+        .unwrap();
+        run_combat(&mut s, &json!({"cmd":"combat","end":true,"outcome":"маг спит"})).unwrap();
         assert!(run_combat(
             &mut s,
             &json!({"cmd":"combat","start":true,"foes":[{"name":"Некто"}]})
