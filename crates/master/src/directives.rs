@@ -1320,7 +1320,69 @@ pub fn apply_directives(session: &mut Session, reply: &str) -> MasterTurn {
         .map(|a| a.summary.clone())
         .collect();
     session.commit_master_turn(before, summaries);
-    MasterTurn { text: clean_reply(&text), actions, fabricated: Vec::new() }
+    MasterTurn {
+        text: drop_service_sentences(&clean_reply(&text)),
+        actions,
+        fabricated: Vec::new(),
+    }
+}
+
+/// Служебные фразы о движке и модификаторах в игровом рассказе (0.12.0, тест на Sonnet:
+/// «модификатор движок прибавит сам», «урон движок спишет») — фраза убирается. Пометки вне игры
+/// ((…)) не трогаются: там о движке говорить можно.
+fn drop_service_sentences(text: &str) -> String {
+    const WORDS: [&str; 6] = ["движок", "движка", "движку", "движком", "движке", "модификатор"];
+    let service = |s: &str| {
+        let low = s.to_lowercase();
+        low.split(|c: char| !c.is_alphabetic()).any(|w| WORDS.iter().any(|k| w.starts_with(k)))
+    };
+    let mut aside = false;
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let t = line.trim();
+        let opens = t.starts_with("((");
+        let skip = aside || opens || t.contains("[[") || t.starts_with("[ДВИЖОК");
+        if opens && !t.ends_with("))") {
+            aside = true;
+        } else if aside && t.ends_with("))") {
+            aside = false;
+        }
+        if skip || !service(t) {
+            out.push(line.to_string());
+            continue;
+        }
+        let kept: Vec<&str> = sentences(t).into_iter().filter(|s| !service(s)).collect();
+        if !kept.is_empty() {
+            out.push(kept.join(" "));
+        }
+    }
+    let joined = out.join("\n");
+    let mut text = joined.trim().to_string();
+    while text.contains("\n\n\n") {
+        text = text.replace("\n\n\n", "\n\n");
+    }
+    text
+}
+
+/// Фразы строки: конец — «.», «!», «?» или «…» перед пробелом (знак остаётся при фразе).
+fn sentences(line: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let chars: Vec<(usize, char)> = line.char_indices().collect();
+    for (i, &(at, c)) in chars.iter().enumerate() {
+        let end = matches!(c, '.' | '!' | '?' | '…');
+        let next_space = chars.get(i + 1).is_some_and(|&(_, n)| n == ' ');
+        if end && next_space {
+            let stop = at + c.len_utf8();
+            out.push(line[start..stop].trim());
+            start = stop;
+        }
+    }
+    let tail = line[start..].trim();
+    if !tail.is_empty() {
+        out.push(tail);
+    }
+    out
 }
 
 /// Рассказ называет Наложение рук, а лечение пришло без запаса (`hp heal` без "pool") и
@@ -1967,6 +2029,16 @@ mod tests {
         assert_eq!(clean_reply("Корвус ждёт.<br>Ворота близко."), "Корвус ждёт.\nВорота близко.");
         assert_eq!(clean_reply("Он <b>молчит</b>, a < b и <3."), "Он молчит, a < b и <3.");
         assert_eq!(clean_reply("Вы выезжаете.\n\n((Вне игры: нет.))"), "Вы выезжаете.");
+        assert_eq!(
+            drop_service_sentences(
+                "Нож у горла. Модификатор движок прибавит сам. Бросайте Запугивание.\n\n((Вне игры: движок ведёт счёт.))"
+            ),
+            "Нож у горла. Бросайте Запугивание.\n\n((Вне игры: движок ведёт счёт.))"
+        );
+        assert_eq!(
+            drop_service_sentences("Урон движок спишет сам.\n\nСтраж падает."),
+            "Страж падает."
+        );
         assert_eq!(
             clean_reply("Бросьте лечение.\n\nENGINE\n\nНикис ждёт."),
             "Бросьте лечение.\n\n\nНикис ждёт."
