@@ -595,8 +595,11 @@ impl Session {
                     .is_some_and(|i| c.fighters[i].hp_left().is_some_and(|h| h <= 0))
             });
             if down {
-                let _ = self.set_fighter(&target.name, FighterStatus::Down);
-                return format!(", урон {damage} — {} падает", target.name);
+                // Строка падения несёт и «Благословение Тёмного» — она идёт в рассказ.
+                let fall = self.set_fighter(&target.name, FighterStatus::Down).unwrap_or_default();
+                let extra =
+                    fall.split_once("; ").map(|(_, b)| format!("; {b}")).unwrap_or_default();
+                return format!(", урон {damage} — {} падает{extra}", target.name);
             }
             return format!(", урон {damage}");
         };
