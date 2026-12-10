@@ -338,6 +338,24 @@ fn world_sheet(session: &Session, name: &str) -> Option<(i32, u32)> {
         .map(|c| (c.armor_class, c.hit_points.max))
 }
 
+/// Член отряда по имени бойца из `combat add` (только спутники и герой, по полному имени или
+/// первому слову длиннее трёх букв).
+fn party_member(session: &Session, item: &Value) -> Option<String> {
+    let name = fold(text(item, "name")?);
+    session
+        .party()
+        .iter()
+        .find(|c| {
+            let full = fold(&c.name);
+            full == name
+                || full
+                    .split(|ch: char| !ch.is_alphabetic())
+                    .filter(|w| w.chars().count() > 3)
+                    .any(|w| name.split_whitespace().any(|n| n == w))
+        })
+        .map(|c| c.id.clone())
+}
+
 /// Команда `combat`.
 pub(crate) fn run_combat(session: &mut Session, cmd: &Value) -> Result<String, String> {
     if flag(cmd, "end") {
@@ -371,8 +389,24 @@ pub(crate) fn run_combat(session: &mut Session, cmd: &Value) -> Result<String, S
         return Ok(lines.join("; "));
     }
     if let Some(add) = cmd.get("add") {
-        let list = fighters(session, add)?;
-        return session.add_fighters(list).map_err(|e| e.to_string());
+        // Члены отряда — из листа, а не бойцами со своими числами.
+        let items = match add {
+            Value::Array(a) => a.clone(),
+            other => vec![other.clone()],
+        };
+        let (party, others): (Vec<Value>, Vec<Value>) =
+            items.into_iter().partition(|item| party_member(session, item).is_some());
+        let mut lines = Vec::new();
+        for item in &party {
+            if let Some(id) = party_member(session, item) {
+                lines.push(session.bring_into_combat(&id).map_err(|e| e.to_string())?);
+            }
+        }
+        if !others.is_empty() {
+            let list = fighters(session, &Value::Array(others))?;
+            lines.push(session.add_fighters(list).map_err(|e| e.to_string())?);
+        }
+        return Ok(lines.join("; "));
     }
     if flag(cmd, "start") || cmd.get("foes").is_some() {
         let foes = fighters(session, cmd.get("foes").unwrap_or(&Value::Null))?;
@@ -453,6 +487,15 @@ mod tests {
         )
         .unwrap();
         assert!(r.contains("Рабочий 2"), "{r}");
+        // Член отряда в «add» — из листа, а не бойцом со своими числами.
+        let r = run_combat(
+            &mut s,
+            &json!({"cmd":"combat","add":[{"name":"Гюнтер"},{"name":"Вор","role":"бандит"}]}),
+        )
+        .unwrap();
+        assert!(r.contains("Гюнтер") && r.contains("Вор"), "{r}");
+        let gunther = s.combat().unwrap().fighters.iter().find(|f| f.name.contains("Гюнтер"));
+        assert_eq!(gunther.map(|f| f.party_id.as_str()), Some("npc.gunther"));
         let lines = s.combat_lines().join("\n");
         assert!(lines.contains("КД 10") && lines.contains("хиты 4/4"), "{lines}");
         run_combat(&mut s, &json!({"cmd":"combat","set":{"name":"Нелла","status":"down"}}))

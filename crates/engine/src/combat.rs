@@ -1163,6 +1163,24 @@ impl Session {
         })
     }
 
+    /// Член отряда вступает в бой по слову мастера (`combat add` с его именем): он здесь, его
+    /// хиты и атаки — из листа (0.12.0, тест на Sonnet: мастер ввёл Гюнтера и Брокка как бойцов
+    /// без статблока — отказ, а со своими числами они бились бы мимо листа).
+    pub fn bring_into_combat(&mut self, id: &str) -> Result<String, EngineError> {
+        if self.combat.is_none() {
+            return Err(no_combat());
+        }
+        let c = self.character(id)?;
+        let name = c.name.clone();
+        if self.combat.as_ref().is_some_and(|b| b.fighters.iter().any(|f| f.party_id == id)) {
+            return Ok(format!("{name} уже в бою"));
+        }
+        let here = self.scene.location.clone();
+        self.character_mut(id)?.location = here;
+        self.join_combat_if_here(id)
+            .ok_or_else(|| EngineError::Combat(format!("{name} не может вступить в бой")))
+    }
+
     fn new_combat(&self, draft: bool) -> Combat {
         Combat {
             day: self.scene.day,
@@ -2136,6 +2154,10 @@ mod tests {
         s.move_character(&ids[0], &here).unwrap();
         let n = s.combat().unwrap().fighters.iter().filter(|f| f.party_id == ids[0]).count();
         assert_eq!(n, 1);
+        // По слову мастера — из другого места, с листом.
+        assert!(s.bring_into_combat(&ids[1]).unwrap().contains("В бой вступает"));
+        assert!(s.combat().unwrap().fighters.iter().any(|f| f.party_id == ids[1]));
+        assert!(s.bring_into_combat(&ids[1]).unwrap().contains("уже в бою"));
     }
 
     #[test]
