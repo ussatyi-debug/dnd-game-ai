@@ -361,8 +361,17 @@ export default function App() {
   const autosave = useCallback(() => {
     // Сообщения из последнего хода попадают в состояние на следующем кадре.
     window.setTimeout(() => {
-      writeAutosave(messagesRef.current ?? [], rollsRef.current ?? [])
-        .then(() => setSinceAutosave(0))
+      // Герой погиб — автосохранение пропускается: по кругу оно вытеснило бы сохранения, где он
+      // жив, а ход до гибели возвращает «Отменить действия мастера» (0.12.0, тест на Sonnet: все
+      // пять автосохранений — уже с погибшим героем).
+      partyView()
+        .then((p) => p.members.some((m) => m.kind === "player" && m.dead))
+        .catch(() => false)
+        .then((dead) =>
+          dead
+            ? undefined
+            : writeAutosave(messagesRef.current ?? [], rollsRef.current ?? []).then(() => setSinceAutosave(0)),
+        )
         .catch((e: unknown) => addMessage("system", `Автосохранение не удалось: ${errorText(e)}`));
     }, 300);
   }, [addMessage]);
