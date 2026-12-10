@@ -1374,6 +1374,9 @@ fn drop_service_sentences(text: &str) -> String {
         let note = !s.trim_start().starts_with('—')
             && words.first().is_some_and(|w| ["отмечаю", "записываю", "фиксирую"].contains(w))
             && words.len() <= 3;
+        // «Игрок обещал: если…» — мастер говорит об игроке в рассказе (0.12.0, тест на Sonnet).
+        let about_player = !s.trim_start().starts_with('—')
+            && words.first().is_some_and(|w| *w == "игрок" || *w == "игрока" || *w == "игроку");
         // «Двадцать пять пунктов урона обрушиваются…», «осталось пять хитов» — числа урона и хитов
         // пересказом (0.12.0, тест на Sonnet): строку уже показал движок.
         let told_points = !s.trim_start().starts_with('—')
@@ -1383,6 +1386,7 @@ fn drop_service_sentences(text: &str) -> String {
         bare_total
             || told_total
             || note
+            || about_player
             || told_points
             || words.iter().any(|w| WORDS.iter().any(|k| w.starts_with(k)))
     };
@@ -2128,6 +2132,10 @@ mod tests {
             "Он оседает на колено."
         );
         assert_eq!(drop_service_sentences("Семь стражей у ворот."), "Семь стражей у ворот.");
+        assert_eq!(
+            drop_service_sentences("Игрок обещал: если не бросит — бьёт. Охранник скалится."),
+            "Охранник скалится."
+        );
         assert_eq!(
             clean_reply("Бросьте лечение.\n\nENGINE\n\nНикис ждёт."),
             "Бросьте лечение.\n\n\nНикис ждёт."
