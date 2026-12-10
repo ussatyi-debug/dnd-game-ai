@@ -1593,6 +1593,7 @@ impl Session {
     ) -> Result<String, EngineError> {
         let c = self.character(id)?;
         let name = c.name.clone();
+        let before = c.hit_points.current;
         let con = c.abilities.modifier(crate::Ability::Constitution);
         let die = c
             .profile
@@ -1609,7 +1610,15 @@ impl Session {
         let line = self.spend_hit_die(id, die, count, total)?;
         let dice = rolls.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
         let line = format!("{line} (кубы движка {count}d{die}: {dice}, ТЕЛ {con:+} к каждому)");
-        Ok(line)
+        // Строка для игрока под рассказом (решение владельца 10.12.2026: итог был только в листе).
+        let hp = self.character(id)?.hit_points;
+        let short = name.split(['«', '(']).next().unwrap_or(&name).trim().to_string();
+        Ok(format!(
+            "{line}\n✚ Кости хитов: {short} +{} ({dice}, ТЕЛ {con:+}) → {}/{}",
+            hp.current - before,
+            hp.current,
+            hp.max
+        ))
     }
 
     pub fn downed_lines(&self) -> Vec<String> {
@@ -1990,6 +1999,7 @@ mod tests {
         let before = s.character("npc.gunther").unwrap().hit_points.current;
         let line = s.spend_companion_hit_dice("npc.gunther", 2).unwrap();
         assert!(line.contains("кубы движка 2d10"), "{line}");
+        assert!(line.contains("\n✚ Кости хитов: Сир Гюнтер +"), "{line}");
         assert!(s.character("npc.gunther").unwrap().hit_points.current > before);
         // Через ход строка уходит.
         s.master_turn += 2;

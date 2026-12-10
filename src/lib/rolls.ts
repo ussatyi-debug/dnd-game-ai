@@ -110,14 +110,14 @@ export function rollTone(roll: RollResult & { master?: TrayRoll["master"] }): Ro
   return "normal";
 }
 
-/** Строки движка для игрока под рассказом мастера: начисление опыта (✦) и оружие, попавшее в
- *  атаки листа или ушедшее из них (⚔). Итог команды может быть многострочным (отдых с опытом). */
+/** Строки движка для игрока под рассказом мастера: начисление опыта (✦), оружие, попавшее в
+ *  атаки листа или ушедшее из них (⚔), кости хитов спутников (✚). Итог команды может быть многострочным (отдых с опытом). */
 export function xpLines(actions: { ok: boolean; summary: string }[]): string {
   const out: string[] = [];
   for (const a of actions) {
     if (!a.ok) continue;
     for (const line of a.summary.split("\n")) {
-      if (line.startsWith("⚔ ")) {
+      if (line.startsWith("⚔ ") || line.startsWith("✚ ")) {
         out.push(line);
         continue;
       }

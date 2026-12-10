@@ -220,7 +220,7 @@ export function segments(masterText: string, settings: TtsSettings): Segment[] {
       continue;
     }
     // Строки движка «✦ Опыт: …», «🎲 Бросок: …», «⚔ В атаки…» — для глаз, не для голоса.
-    if (line.startsWith("✦") || line.startsWith("🎲") || line.startsWith("⚔")) {
+    if (line.startsWith("✦") || line.startsWith("🎲") || line.startsWith("⚔") || line.startsWith("✚")) {
       flush();
       continue;
     }
