@@ -943,45 +943,6 @@ impl Session {
         (foes.len() == 1).then(|| foes[0].name.clone())
     }
 
-    /// Инициатива героя, которую мастер объявил и пропустил: d20 + инициатива из листа
-    /// (с преимуществом или помехой из объявления), затем — остальным. Строка — в журнал.
-    pub(crate) fn roll_skipped_hero_initiative(&mut self, mode: &str) {
-        if self.combat.is_none() {
-            return;
-        }
-        let Some((name, bonus)) = self
-            .party
-            .iter()
-            .find(|c| c.kind == CharacterKind::Player)
-            .map(|c| (c.name.clone(), c.initiative() - c.exhaustion_penalty()))
-        else {
-            return;
-        };
-        if self.initiative_of(&name).is_some() {
-            return;
-        }
-        let a = i64::from(crate::rng::DiceRng::roll_die(&mut self.rng, 20));
-        let b = i64::from(crate::rng::DiceRng::roll_die(&mut self.rng, 20));
-        let die = match mode {
-            "advantage" => a.max(b),
-            "disadvantage" => a.min(b),
-            _ => a,
-        };
-        let value = die + i64::from(bonus);
-        self.note_initiative(&name, value);
-        let rest = self.roll_missing_initiative();
-        let mut line = format!(
-            "Инициатива {name}: {value} — брошена движком (мастер перешёл к другому броску)"
-        );
-        if !rest.is_empty() {
-            line.push_str(&format!("; остальные: {}", rest.join(", ")));
-        }
-        if let Some(c) = self.combat.as_mut() {
-            c.push_log(line.clone());
-        }
-        self.log(line);
-    }
-
     /// Инициатива участников боя, у которых её нет, когда герой уже бросил свою (0.11.2: мастер
     /// назвал очередь «11, 3» без бросков). d20 + модификатор ЛОВ из бестиария (без статблока —
     /// 0); застигнутый врасплох — с помехой, скрытый — с преимуществом. Строки «имя — N».
@@ -2547,34 +2508,6 @@ mod tests {
 
     fn hero_name(s: &Session) -> String {
         s.party().iter().find(|c| c.kind == CharacterKind::Player).unwrap().name.clone()
-    }
-
-    #[test]
-    fn skipped_hero_initiative_is_rolled_by_the_engine() {
-        let mut s = session();
-        let hero = hero_name(&s);
-        s.start_combat(vec![foe("Арбалетчик", 32)], false, &[]).unwrap();
-        let init = |mode: &str| crate::session::ExpectedRoll {
-            what: "Инициатива".into(),
-            mode: mode.into(),
-            ..Default::default()
-        };
-        // Вопрос вне игры — инициатива ждёт броска игрока.
-        s.set_expected_roll(Some(init("advantage")));
-        s.turn_out_of_game = true;
-        s.set_expected_roll(None);
-        assert!(s.initiative_of(&hero).is_none());
-        // Игрок заявил действие без броска — движок бросает герою и остальным.
-        s.turn_out_of_game = false;
-        s.set_expected_roll(Some(init("advantage")));
-        s.set_expected_roll(None);
-        assert!(s.initiative_of(&hero).is_some());
-        assert!(s.initiative_of("Арбалетчик").is_some());
-        assert!(
-            s.engine_log().iter().any(|l| l.contains("брошена движком")),
-            "{:?}",
-            s.engine_log()
-        );
     }
 
     #[test]
