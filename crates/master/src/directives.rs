@@ -1143,6 +1143,12 @@ fn run(session: &mut Session, cmd: &Value) -> Result<String, String> {
             let count = u32::try_from(count).unwrap_or(1);
             session.spend_companion_hit_dice(&character, count).map_err(|e| e.to_string())
         }
+        // Ошибочная атака «из инвентаря» снимается из листа (0.12.0, тест: «Боевой посох» от
+        // обломка посоха). Атаки листа персонажа команда не трогает.
+        "attack" => {
+            let name = text_field(cmd, "remove")?;
+            session.remove_inventory_attack(&character, name).map_err(|e| e.to_string())
+        }
         "resource" => {
             let delta = int_field(cmd, "delta").ok_or("нет поля «delta»")?;
             let delta = i32::try_from(delta).map_err(|_| format!("неверное «delta» {delta}"))?;
@@ -1889,6 +1895,20 @@ mod tests {
         let left: u32 = g.profile.hit_dice.iter().map(|d| d.current).sum();
         let total: u32 = g.profile.hit_dice.iter().map(|d| d.total).sum();
         assert_eq!(left + 2, total);
+    }
+
+    #[test]
+    fn master_removes_a_wrong_inventory_attack() {
+        let mut s = session();
+        s.add_item("pc.nikis", "Боевой посох", 1, None, "При себе", "").unwrap();
+        s.weapon_attack_for_item("pc.nikis", "Боевой посох").unwrap();
+        let turn = apply_directives(
+            &mut s,
+            "Обломок — не оружие.\n```engine\n{\"cmd\":\"attack\",\"character\":\"pc.nikis\",\"remove\":\"Боевой посох\"}\n```",
+        );
+        assert!(turn.actions.iter().all(|a| a.ok), "{:?}", turn.actions);
+        let n = s.character("pc.nikis").unwrap();
+        assert!(!n.profile.attacks.iter().any(|a| a.name == "Боевой посох"));
     }
 
     #[test]

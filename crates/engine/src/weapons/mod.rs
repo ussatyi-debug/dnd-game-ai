@@ -351,6 +351,29 @@ impl Session {
         Ok(out)
     }
 
+    /// Атака, по ошибке попавшая в лист из инвентаря («Боевой посох» от «Обломка посоха»), —
+    /// по слову мастера из атак (решение владельца 10.12.2026). Атаки листа персонажа не трогаются.
+    pub fn remove_inventory_attack(&mut self, id: &str, name: &str) -> Result<String, EngineError> {
+        let key = fold(name);
+        let c = self.character_mut(id)?;
+        let Some(pos) = c.profile.attacks.iter().position(|a| {
+            let n = fold(&a.name);
+            n == key || n.starts_with(&key)
+        }) else {
+            return Err(EngineError::InvalidSheetValue(format!("у {} нет атаки «{name}»", c.name)));
+        };
+        if !c.profile.attacks[pos].notes.contains(FROM_INVENTORY) {
+            return Err(EngineError::InvalidSheetValue(format!(
+                "«{}» — атака из листа персонажа, её не убирают",
+                c.profile.attacks[pos].name
+            )));
+        }
+        let gone = c.profile.attacks.remove(pos).name;
+        let line = format!("⚔ Убрано из атак: {gone} (по слову мастера)");
+        self.log(line.clone());
+        Ok(line)
+    }
+
     /// Загрузка сейва своей кампании: оружие в инвентаре без атаки — в атаки (до 0.11.1
     /// подобранное оружие в атаки не попадало), атака оружием, которого в инвентаре нет, — из
     /// атак (0.11.2). «Дом Стрэндж» не трогаем: там у оружия свои названия атак.
@@ -481,6 +504,24 @@ mod tests {
         let lines = s.drop_missing_weapon_attacks(&id).unwrap();
         assert!(lines.iter().any(|l| l.contains("Булава")), "{lines:?}");
         assert!(!s.party()[0].profile.attacks.iter().any(|a| a.name == "Булава"));
+    }
+
+    #[test]
+    fn master_removes_an_inventory_attack_but_not_a_sheet_one() {
+        let mut s = crate::recruit::tests::own(3);
+        let id = s.party()[0].id.clone();
+        let mut mace = attack_of(&s.party()[0], weapon_row("mace"));
+        mace.notes = String::new();
+        let sheet = mace.name.clone();
+        s.character_mut(&id).unwrap().profile.attacks.push(mace);
+        s.add_item(&id, "Боевой посох", 1, None, "Оружие", "").unwrap();
+        s.weapon_attack_for_item(&id, "Боевой посох").unwrap();
+        let line = s.remove_inventory_attack(&id, "боевой посох").unwrap();
+        assert!(line.contains("Убрано из атак: Боевой посох"), "{line}");
+        assert!(!s.party()[0].profile.attacks.iter().any(|a| a.name == "Боевой посох"));
+        assert!(s.remove_inventory_attack(&id, &sheet).is_err());
+        assert!(s.party()[0].profile.attacks.iter().any(|a| a.name == sheet));
+        assert!(s.remove_inventory_attack(&id, "Алебарда").is_err());
     }
 
     fn weapon_row(id: &str) -> &'static WeaponRow {
