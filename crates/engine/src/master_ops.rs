@@ -1265,6 +1265,14 @@ impl Session {
         let c = self.character_mut(id)?;
         c.location = location.to_string();
         let name = c.name.clone();
+        // Герой перешёл — сцена там же, где он (0.12.0, тест: мастер увёл отряд в сад командами
+        // move, место сцены осталось «дом», и в бой попал Брокк из подвала, а не спутники из сада).
+        if id == self.player_id() {
+            let place = self.place_name(location);
+            if !place.is_empty() {
+                self.scene.location = place;
+            }
+        }
         self.log(format!("{name} → {location}"));
         self.close_task_if_back(id);
         Ok(())

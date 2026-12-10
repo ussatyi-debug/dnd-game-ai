@@ -2035,6 +2035,29 @@ mod tests {
     }
 
     #[test]
+    fn combat_party_is_where_the_hero_went() {
+        let mut s = session();
+        let home = "Вейденбург, ул. Зелёных Ив, 7";
+        let garden = "Вейденбург, сад за домом, ул. Зелёных Ив, 7";
+        s.scene.location = home.into();
+        let ids: Vec<String> = s.party.iter().map(|c| c.id.clone()).collect();
+        for id in &ids {
+            s.move_character(id, home).unwrap();
+        }
+        let hero = s.player_id();
+        for id in ids.iter().filter(|id| !id.contains("brokk")) {
+            s.move_character(id, garden).unwrap();
+        }
+        assert_eq!(s.scene().location, s.place_name(garden));
+        s.start_combat(vec![foe("Улбег 1", 13)], false, &[]).unwrap();
+        let names: Vec<String> =
+            s.combat().unwrap().fighters.iter().map(|f| f.name.clone()).collect();
+        assert!(!names.iter().any(|n| n.starts_with("Брокк")), "{names:?}");
+        assert!(names.iter().any(|n| n.starts_with("Корвус")), "{names:?}");
+        assert!(names.contains(&s.character(&hero).unwrap().name), "{names:?}");
+    }
+
+    #[test]
     fn same_place_by_title_and_party_from_initiative() {
         let mut s = session();
         assert!(s.same_place("Каменный Брод, мельница", "Переправа «Каменный Брод»"));

@@ -109,6 +109,14 @@ const ROLES: &[(&str, &str)] = &[
     ("берсерк", "berserker"),
     ("гладиатор", "gladiator"),
     ("чемпион", "gladiator"),
+    // Другие переводы имён SRD (прогон вживую 10.12.2026: «совомедведь» — отказ, в бестиарии
+    // «Улбег»).
+    ("совомедвед", "owlbear"),
+    ("гуль", "ghoul"),
+    ("мантикор", "manticore"),
+    ("призрак", "ghost"),
+    ("хобгоблин", "hobgoblin-warrior"),
+    ("кобольд", "kobold-warrior"),
     ("дуэлян", "gladiator"),
     ("мечник", "warrior-veteran"),
     ("фехтовальщи", "warrior-veteran"),
@@ -395,6 +403,7 @@ mod tests {
         // Прогон Haiku 10.12.2026: «чемпион арены, сильный мечник» — отказ и лишний запрос.
         assert_eq!(statblock("чемпион арены, сильный мечник").unwrap().id, "gladiator");
         assert_eq!(statblock("мечник").unwrap().id, "warrior-veteran");
+        assert_eq!(statblock("совомедведь").unwrap().id, "owlbear");
         assert!(statblock("кто-то").is_none());
     }
 
