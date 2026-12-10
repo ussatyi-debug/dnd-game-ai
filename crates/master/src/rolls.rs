@@ -2176,7 +2176,7 @@ mod tests {
         )
         .unwrap();
         let prepared = s.prepare_attacks();
-        let hero = "Гюнтер";
+        let hero = "Никис";
         let text = format!("Вор рубит: [[Вор: а1 → {hero}]] и [[Вор: а2 → {hero}]]. Дальше.");
         let turn = resolve_pool(&mut s, &text, false);
         assert!(
