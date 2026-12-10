@@ -496,8 +496,13 @@ fn roll_of(
         })?;
         return Ok(PlayerRoll { dice: numbers, each, ..base });
     }
-    let (dice, mode) = pick_damage(&numbers, kind)
+    let (dice, mut mode) = pick_damage(&numbers, kind)
         .ok_or_else(|| format!("числа {} — не бросок {kind}", shown(&numbers)))?;
+    // Крит — только у урона: две кости хитов вместо одной — просто две кости (0.12.0, тест на
+    // Sonnet: «кость хитов (крит)»).
+    if !fold(&sheet.label).starts_with("урон") {
+        mode.clear();
+    }
     Ok(PlayerRoll { dice, mode, ..base })
 }
 
@@ -1372,6 +1377,10 @@ mod tests {
         // Без «dice» — кубы урона из листа.
         declare(&mut s, json!({"cmd":"expect_roll","what": what}));
         assert_eq!(s.expected_roll().unwrap().dice, sheet.dice);
+        // Две кости хитов вместо одной — не крит.
+        declare(&mut s, json!({"cmd":"expect_roll","what":"кость хитов"}));
+        let roll = read(&s, "3 и 2").roll.unwrap();
+        assert_eq!((roll.dice.clone(), roll.mode.as_str()), (vec![3, 2], ""));
     }
 
     #[test]
