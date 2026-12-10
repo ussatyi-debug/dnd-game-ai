@@ -365,7 +365,22 @@ impl Session {
                 };
                 let old = words(&last.text);
                 let shared = words(text).iter().filter(|w| old.contains(w)).count();
-                if turn + 2 >= self.master_turn && turn != self.master_turn && shared >= 2 {
+                // Прежняя пометка целиком внутри новой — дописанный повтор в любой ход (0.12.0,
+                // тест на Sonnet: «Засада под третьим пирсом: убийца и два головореза» и тремя
+                // ходами позже она же с «…, маг в лиловом сдался»).
+                let plain = |t: &str| -> String {
+                    t.to_lowercase()
+                        .replace('ё', "е")
+                        .split(|c: char| !c.is_alphanumeric())
+                        .filter(|w| !w.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                };
+                let (was, now) = (plain(&last.text), plain(text));
+                let extended = was.chars().count() >= 12 && now.contains(&was);
+                if extended
+                    || (turn + 2 >= self.master_turn && turn != self.master_turn && shared >= 2)
+                {
                     return Err(EngineError::Experience(format!(
                         "эта пометка уже в журнале: «{}» — повтор не пишу",
                         last.text
@@ -616,6 +631,10 @@ mod tests {
         s.master_turn += 5;
         s.note_xp("Засада Серого плаща у лавки", 150).unwrap();
         assert_eq!(s.xp_status().notes.len(), 3);
+        // Та же пометка с дописанным хвостом — повтор и через несколько ходов.
+        s.master_turn += 3;
+        let err = s.note_xp("Засада Серого плаща у лавки, маг сдался", 150).unwrap_err();
+        assert!(err.to_string().contains("уже в журнале"), "{err}");
     }
 
     #[test]
