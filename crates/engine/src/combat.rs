@@ -1096,11 +1096,21 @@ impl Session {
 
     /// Члены отряда на месте сцены — участники боя.
     fn party_fighters(&self) -> Vec<Fighter> {
+        // Спутник «в доме», а бой — в части дома («…, подвал»): он рядом (0.12.0, тест: Брокк
+        // сторожил пленных в подвале, его место — дом, и в бой он не попал). Только место здания
+        // (с запятой: «Город, дом»), не город, и не спутник с поручением.
+        let inside = |c: &crate::character::Character| {
+            let place = c.location.trim();
+            place.contains(',')
+                && self.scene.location.trim().starts_with(&format!("{place},"))
+                && !self.tasks.iter().any(|t| t.character == c.id)
+        };
         self.party
             .iter()
             .filter(|c| {
                 c.kind == CharacterKind::Player
                     || self.same_place(&c.location, &self.scene.location)
+                    || inside(c)
             })
             .map(|c| Fighter {
                 name: c.name.clone(),
@@ -2049,6 +2059,15 @@ mod tests {
             s.move_character(id, garden).unwrap();
         }
         assert_eq!(s.scene().location, s.place_name(garden));
+        // Бой в подвале дома: Брокк «в доме» — рядом.
+        let cellar = format!("{home}, подвал");
+        let mut c2 = s.clone();
+        c2.move_character(&hero, &cellar).unwrap();
+        c2.start_combat(vec![foe("Улбег 1", 13)], false, &[]).unwrap();
+        assert!(
+            c2.combat().unwrap().fighters.iter().any(|f| f.name.starts_with("Брокк")),
+            "Брокк в доме — в бою в подвале"
+        );
         s.start_combat(vec![foe("Улбег 1", 13)], false, &[]).unwrap();
         let names: Vec<String> =
             s.combat().unwrap().fighters.iter().map(|f| f.name.clone()).collect();

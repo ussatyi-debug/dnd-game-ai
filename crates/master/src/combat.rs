@@ -230,7 +230,9 @@ fn fighters(session: &Session, list: &Value) -> Result<Vec<NewFighter>, String> 
         } else {
             return Err(format!(
                 "для «{name}» не найден статблок по роли «{role}» — укажи роль из бестиария \
-(простолюдин, бандит, стражник, головорез, ветеран, жрец, маг…) или числа \"ac\" и \"hp\""
+(простолюдин, бандит, стражник, головорез, ветеран, жрец, маг…; можно id SRD по-английски: \
+\"owlbear\") или свои числа \"ac\", \"hp\" и \"attacks\":\"2 × Удар +5 (1d8+3)\" — без \
+attacks готовых атак у бойца не будет"
             ));
         }
         let count = item.get("count").and_then(Value::as_u64).unwrap_or(1).clamp(1, 20);
