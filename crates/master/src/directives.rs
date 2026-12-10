@@ -1384,6 +1384,12 @@ fn drop_service_sentences(text: &str) -> String {
         } else if aside && t.ends_with("))") {
             aside = false;
         }
+        // Пустая реплика «— …» (тест на Sonnet) — строка без слов, только тире и многоточие.
+        let empty_line = (t.contains('…') || t.contains("..."))
+            && t.chars().all(|c| matches!(c, '—' | '–' | '-' | '.' | '…' | ' '));
+        if empty_line && !aside {
+            continue;
+        }
         if skip || !sentences(t).into_iter().any(service) {
             out.push(line.to_string());
             continue;
@@ -2086,6 +2092,11 @@ mod tests {
             drop_service_sentences("Семь стражей у ворот. Итог дня — пленник."),
             "Семь стражей у ворот. Итог дня — пленник."
         );
+        assert_eq!(
+            drop_service_sentences("Дверь заперта.\n\n— …\n\nЧто вы делаете?"),
+            "Дверь заперта.\n\nЧто вы делаете?"
+        );
+        assert_eq!(drop_service_sentences("— Я… да."), "— Я… да.");
         assert_eq!(
             clean_reply("Бросьте лечение.\n\nENGINE\n\nНикис ждёт."),
             "Бросьте лечение.\n\n\nНикис ждёт."
