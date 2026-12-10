@@ -1753,7 +1753,8 @@ impl Session {
             .map(|f| f.name.clone())
             .collect::<Vec<_>>()
             .join(", ");
-        let place = combat.location.clone();
+        // Название места, а не id карточки («Бой (loc.third_pier) с: …», 0.12.0, тест на Sonnet).
+        let place = self.card_title(&combat.location);
         let xp: u32 = combat.fighters.iter().filter(|f| f.side == Side::Foe).map(|f| f.xp).sum();
         // Сдавшиеся и оглушённые противники — пленники для мастера (0.11.2, Haiku забыл, кто
         // где лежит и куда их увели).
