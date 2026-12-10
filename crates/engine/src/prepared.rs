@@ -940,7 +940,14 @@ impl Session {
         // Мастер ждёт броска героя (урон, атака) — ход ещё не прошёл по кругу.
         let waits_hero =
             self.expected_roll.as_ref().is_some_and(|e| !fold(&e.what).contains("смерт"));
-        if waits_hero || !(hero_turn || self.prepared_used()) {
+        // Но бросок героя в этом ходу внесён, после него ходили другие, а мастер просит новую
+        // атаку — это уже следующий раунд (0.12.0, тест на Sonnet: «Хельмут и Брам уже сделали
+        // свои ходы», и спутники выше героя пропустили раунд).
+        let turn = self.prepared.as_ref().map(|p| p.turn);
+        let new_round = self.prepared_used()
+            && self.hero_roll_applied.as_ref().is_some_and(|d| Some(d.turn) == turn)
+            && self.expected_roll.as_ref().is_some_and(|e| fold(&e.what).starts_with("атак"));
+        if (waits_hero && !new_round) || !(hero_turn || self.prepared_used()) {
             return None;
         }
         Some(silent)
@@ -1198,6 +1205,44 @@ mod tests {
         s.expected_roll = None;
         s.commit_master_turn(before, Vec::new());
         assert!(s.double_acted.is_empty());
+    }
+
+    #[test]
+    fn companions_above_the_hero_skipping_the_next_round_are_reasked() {
+        let mut s = session();
+        s.start_combat(
+            vec![troll(), NewFighter { name: "Тролль 2".into(), ..troll() }],
+            false,
+            &[],
+        )
+        .unwrap();
+        let hero = s.party().iter().find(|c| c.kind == CharacterKind::Player).unwrap().name.clone();
+        s.note_initiative(&hero, 10);
+        s.note_initiative("Тролль", 18);
+        s.note_initiative("Тролль 2", 5);
+        s.combat.as_mut().unwrap().opened_turn = 0;
+        s.master_turn = 5;
+        s.prepare_attacks();
+        s.prepared.as_mut().unwrap().turn = 5;
+        s.resolve_prepared("Тролль 2: а1 → Никис").unwrap().unwrap();
+        s.expected_roll = Some(ExpectedRoll {
+            what: "атака: Кинжал → Тролль 2".into(),
+            ..Default::default()
+        });
+        // Бросок героя этого хода не внесён — мастер просто ждёт атаку: не переспрос.
+        assert!(s.silent_after("Тролль 2 бьёт. Ваш ход.").is_none());
+        // Внесён (урон прошлой атаки), после него ходил Тролль 2, а мастер просит новую атаку —
+        // Тролль выше героя пропустил раунд.
+        s.hero_roll_applied = Some(crate::session::HeroRollApplied {
+            turn: 5,
+            key: String::new(),
+            note: None,
+            damage: None,
+            heal: None,
+            shown: None,
+        });
+        let silent = s.silent_after("Тролль 2 бьёт. Ваш ход.").unwrap();
+        assert!(silent.contains(&"Тролль".to_string()), "{silent:?}");
     }
 
     #[test]
