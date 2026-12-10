@@ -1067,9 +1067,19 @@ fn push_value(out: &mut String, rest: &str, label: Option<&str>, value: i64) {
     let after = rest.split('\n').next().unwrap_or("").trim();
     // Весь ответ — одно выражение (ответ на запрос, тесты): число как есть.
     let only = out.trim().is_empty() && rest.trim().is_empty();
-    match label.filter(|_| !only && before.is_empty() && (after.is_empty() || after == ".")) {
-        Some(l) => out.push_str(&format!("{l} — {value}")),
-        None => out.push_str(&value.to_string()),
+    // Выражение после конца фразы или за другим выражением («…уйти от жара. [[…]] [[…]]») —
+    // голое число не читается (0.12.0, тест на Sonnet: «от жара. 14 22 15 4»): строкой с подписью.
+    let after_sentence = before.ends_with(['.', '!', '?', '…'])
+        || (before.ends_with(|c: char| c.is_ascii_digit()) && before.contains(" — "));
+    match label.filter(|_| !only) {
+        Some(l) if before.is_empty() && (after.is_empty() || after == ".") => {
+            out.push_str(&format!("{l} — {value}"));
+        }
+        Some(l) if after_sentence => {
+            out.truncate(out.trim_end_matches([' ', '\t']).len());
+            out.push_str(&format!("\n\n{l} — {value}"));
+        }
+        _ => out.push_str(&value.to_string()),
     }
 }
 
@@ -2015,6 +2025,22 @@ mod tests {
         // Подпись по имени противника, похожему на оружие героя, — не бросок героя.
         assert!(hero_damage_label(&s, "Арбалетчик").is_none());
         assert!(hero_damage_label(&s, "Вор").is_none());
+    }
+
+    #[test]
+    fn pool_values_after_a_sentence_get_their_labels() {
+        let mut s = session();
+        s.deal_dice_pool(8);
+        let turn = resolve_pool(
+            &mut s,
+            "Огонь накрывает отряд. [[1d20+2 | спасбросок ЛОВ: Корвус]] [[1d20+1 | спасбросок ЛОВ: Гюнтер]]\n\nДальше.",
+            false,
+        );
+        assert!(turn.text.contains("\n\nспасбросок ЛОВ: Корвус — "), "{}", turn.text);
+        assert!(turn.text.contains("\n\nспасбросок ЛОВ: Гюнтер — "), "{}", turn.text);
+        // Внутри фразы — число как есть.
+        let turn = resolve_pool(&mut s, "Удар: [[1d20+4 | атака: Вор]] против КД 15.", false);
+        assert!(!turn.text.contains("атака: Вор —"), "{}", turn.text);
     }
 
     #[test]
