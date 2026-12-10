@@ -581,6 +581,12 @@ impl Session {
             // «2d8: 6 + 8 = 14» — кубов два, хоть разбивки по попаданиям и нет (0.12.0, тест:
             // брошено две кости, потрачена одна).
             let count = u32::try_from(roll.each.len().max(roll.dice.len())).unwrap_or(1).max(1);
+            // ТЕЛ — к каждой кости (0.12.0, тест на Sonnet: «2d8: 7 + 5» дали +14, а не +16).
+            let total = if roll.given_total || !roll.each.is_empty() {
+                total
+            } else {
+                total + i64::from(roll.modifier) * i64::from(count - 1)
+            };
             Some(match self.spend_hit_die(&hero_id, 0, count, total) {
                 Ok(line) => {
                     healed = Some((hero_id.clone(), u32::try_from(total.max(0)).unwrap_or(0)));
@@ -2725,6 +2731,18 @@ mod tests {
         assert!(note.contains("кости хитов (2)"), "{note}");
         assert_eq!(s.character(&id).unwrap().profile.hit_dice[0].current, before - 3);
         assert_eq!(s.character(&id).unwrap().hit_points.current, 20);
+        // Без разбивки по костям («2d8: 3 + 3») — ТЕЛ всё равно к каждой: +6 +4.
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        let roll = crate::session::PlayerRoll {
+            label: "кость хитов".into(),
+            dice: vec![3, 3],
+            modifier: 2,
+            ..Default::default()
+        };
+        s.set_turn_ask(crate::session::TurnAsk { roll: Some(roll), ..Default::default() });
+        let note = s.apply_hero_roll().unwrap();
+        assert!(note.contains("кости хитов (2)"), "{note}");
+        assert_eq!(s.character(&id).unwrap().hit_points.current, 30);
         // Брошено больше, чем осталось, — отказ, кости и хиты не тронуты.
         s.character_mut(&id).unwrap().profile.hit_dice[0].current = 1;
         assert!(s.spend_hit_die(&id, 0, 2, 9).is_err());
