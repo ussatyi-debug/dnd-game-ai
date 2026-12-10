@@ -641,6 +641,29 @@ pub fn prepare(session: &Session, player_text: &str) -> (TurnAsk, String) {
     }
     let toks = tokens(player_text);
     let mut bare = bare_numbers(&toks);
+    // Номер в имени бойца («по Гулю 1») — не бросок (0.12.0, тест: «три луча в Гуля 1» — «1»
+    // сочтено броском, мастер ответил «число 1 не относится к броску»).
+    let numbered: Vec<(String, i32)> = session
+        .combat()
+        .map(|c| {
+            c.fighters
+                .iter()
+                .filter_map(|f| {
+                    let (base, n) = f.name.trim().rsplit_once(' ')?;
+                    Some((fold(base).chars().take(4).collect(), n.parse().ok()?))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    bare.retain(|&i| {
+        let named = i > 0 && toks[i].sides.is_none() && {
+            let prev = fold(&toks[i - 1].word);
+            numbered.iter().any(|(stem, n)| {
+                toks[i].number() == Some(*n) && !stem.is_empty() && prev.starts_with(stem.as_str())
+            })
+        };
+        !named
+    });
     // Настройка игры «Броски только через лоток»: число, набранное рукой, — не бросок.
     let mut by_hand = Vec::new();
     if session.tray_only() {
@@ -1126,6 +1149,19 @@ mod tests {
         assert!(roll_line(&roll("Проницательность", 20)).contains("успех почти"));
         assert!(roll_line(&roll("спасбросок ЛОВ", 14)).contains("Сравни с КС"));
         assert!(!roll_line(&roll("атака: Булава", 4)).contains("КС"));
+    }
+
+    #[test]
+    fn fighter_number_is_not_a_roll() {
+        let mut s = session();
+        let foe = |name: &str| dnd_engine::NewFighter { name: name.into(), ..Default::default() };
+        s.start_combat(vec![foe("Гуль 1"), foe("Гуль 2")], false, &[]).unwrap();
+        let (ask, text) = prepare(&s, "Мистический заряд, все три луча в Гуля 1.");
+        assert!(ask.roll.is_none());
+        assert!(!text.contains("ЧИСЛА В ЗАЯВКЕ"), "{text}");
+        // Бросок рядом с номером бойца — по-прежнему бросок.
+        declare(&mut s, json!({"cmd":"expect_roll","what":"Внимательность"}));
+        assert_eq!(read(&s, "смотрю на Гуля 2: 15").roll.unwrap().dice, vec![15]);
     }
 
     #[test]
