@@ -682,16 +682,22 @@ impl Session {
                 }
             })
             .map(|c| c.title.clone());
-        // «Кроу-Рок, допросная»: короткое начало с заглавных — город; «Баржа Дома у шлюза, канал
-        // Нойштадта» — нет.
+        // «Двор, переулок, Кроу-Рок», «Кроу-Рок, допросная»: город — одно слово с заглавной в
+        // конце или в начале через запятую. «Особняк Вайса, второй этаж» — нет.
         named.or_else(|| {
-            head.filter(|h| {
-                let n = h.split_whitespace().count();
-                (1..=2).contains(&n)
-                    && h.split_whitespace()
-                        .all(|w| w.chars().next().is_some_and(char::is_uppercase))
-            })
-            .map(str::to_string)
+            let parts: Vec<&str> = location.split(',').map(str::trim).collect();
+            if parts.len() < 2 {
+                return None;
+            }
+            [parts[parts.len() - 1], parts[0]]
+                .into_iter()
+                .find(|p| {
+                    !p.contains(' ')
+                        && p.chars().count() >= 3
+                        && p.chars().next().is_some_and(char::is_uppercase)
+                        && p.chars().all(|c| c.is_alphabetic() || c == '-')
+                })
+                .map(str::to_string)
         })
     }
 
@@ -1997,6 +2003,8 @@ mod tests {
         assert_eq!(city(&s, "Старая обитель у Соляных ворот"), None);
         assert_eq!(city(&s, "Баржа Дома у шлюза, канал Нойштадта"), Some("Нойштадт".into()));
         assert_eq!(city(&s, "Баржа Дома у шлюза, канал"), None);
+        assert_eq!(city(&s, "Особняк Вайса, второй этаж, коридор"), None);
+        assert_eq!(city(&s, "Двор, переулок Свинцовщиков, Кроу-Рок"), Some("Кроу-Рок".into()));
         // Место без города берёт прежний город сцены.
         s.scene.location = "Нойштадт, двор".into();
         s.commit_master_turn(s.checkpoint(), Vec::new());
