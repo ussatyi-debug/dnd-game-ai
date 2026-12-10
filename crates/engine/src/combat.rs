@@ -875,13 +875,19 @@ impl Session {
                 None,
             );
         }
-        let member = {
+        // Член отряда — по любому слову имени с падежом (0.12.0, тест: «лечение: Зелье лечения →
+        // Никис» у «Сэр Никис Стрэндж» не совпало с первым словом — зелье выпито, хиты прежние);
+        // «себя», «себе», «герой» — сам герой.
+        let own = ["себя", "себе", "сам", "сама", "герой", "героя", "герою"];
+        let member = if own.contains(&key.as_str()) {
             self.party
                 .iter()
-                .find(|c| {
-                    let n = fold(&c.name);
-                    n == key || n.split_whitespace().next() == key.split_whitespace().next()
-                })
+                .find(|c| c.kind == crate::character::CharacterKind::Player)
+                .map(|c| c.id.clone())
+        } else {
+            self.party
+                .iter()
+                .find(|c| c.id == named || crate::prepared::same_name(&c.name, &key))
                 .map(|c| c.id.clone())
         };
         if let Some(id) = member {
@@ -900,7 +906,8 @@ impl Session {
             };
         }
         if let Some(combat) = self.combat.as_mut() {
-            if let Some(i) = combat.find(named) {
+            if let Some(i) = combat.find(named).filter(|i| combat.fighters[*i].party_id.is_empty())
+            {
                 let f = &mut combat.fighters[i];
                 f.damage = f.damage.saturating_sub(amount);
                 let line = format!("{}: лечение {amount} — урон {}", f.name, f.damage);
@@ -2742,6 +2749,19 @@ mod tests {
         assert_eq!(s.character(&id).unwrap().hit_points.current, 22);
         let c = s.combat().unwrap();
         assert_eq!(c.fighters[c.find("Бандит").unwrap()].damage, before_foe);
+        // Цель словом имени, не первым («→ Никис» у «Сэр Никис Стрэндж»), и «себя» — герой.
+        for (target, hp) in [("Никис", 30), ("себя", 38)] {
+            s.set_expected_roll(Some(crate::session::ExpectedRoll {
+                what: "лечение: Зелье лечения".into(),
+                target: target.into(),
+                ..Default::default()
+            }));
+            s.commit_master_turn(s.checkpoint(), Vec::new());
+            hero_roll(&mut s, "лечение: Зелье лечения", false, 6, 2);
+            let note = s.apply_hero_roll().unwrap();
+            assert!(note.contains("Лечение 8 записано"), "{target}: {note}");
+            assert_eq!(s.character(&id).unwrap().hit_points.current, hp);
+        }
     }
 
     #[test]

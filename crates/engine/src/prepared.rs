@@ -135,7 +135,7 @@ fn companion_attacks_per_turn(c: &crate::character::Character, notes: &[String])
 }
 
 /// Имя цели в метке: целиком, началом или словом имени с падежом («Никис», «Гюнтера», «Тролль 1»).
-fn same_name(name: &str, key: &str) -> bool {
+pub(crate) fn same_name(name: &str, key: &str) -> bool {
     let name = fold(name);
     if key.is_empty() {
         return false;
