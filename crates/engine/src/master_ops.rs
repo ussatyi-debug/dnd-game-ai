@@ -1394,12 +1394,8 @@ impl Session {
         } else {
             format!("; хиты: {}", healed.join(", "))
         };
-        // «— 0» читалось как ошибка (0.11.2).
-        if restored == 0 {
-            self.log(format!("{label}: ресурсы и так полны{hp}"));
-        } else {
-            self.log(format!("{label}: восстановлено ресурсов — {restored}{hp}"));
-        }
+        // Кости хитов раненых спутников — по слову игрока (0.12.0). Строкой раньше итога отдыха:
+        // к итогу команда rest дописывает восстановленное по персонажам.
         if kind == RestKind::Short {
             self.hit_dice_offer_turn = Some(self.master_turn);
             let list = self.hit_dice_candidates();
@@ -1408,6 +1404,12 @@ impl Session {
             }
         } else {
             self.hit_dice_offer_turn = None;
+        }
+        // «— 0» читалось как ошибка (0.11.2).
+        if restored == 0 {
+            self.log(format!("{label}: ресурсы и так полны{hp}"));
+        } else {
+            self.log(format!("{label}: восстановлено ресурсов — {restored}{hp}"));
         }
         // Короткий отдых — час (0.11.2: Haiku отдыхал час в караульной, а часы стояли на 11:20).
         // Мастер в этом ходу уже двигал время — не трогаем.
