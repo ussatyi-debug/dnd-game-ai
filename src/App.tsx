@@ -358,6 +358,7 @@ export default function App() {
   }, [rolls]);
 
   /** Автосохранение (тихо; ошибка — строкой в чате). */
+  const autosaveFailed = useRef("");
   const autosave = useCallback(() => {
     // Сообщения из последнего хода попадают в состояние на следующем кадре.
     window.setTimeout(() => {
@@ -370,9 +371,19 @@ export default function App() {
         .then((dead) =>
           dead
             ? undefined
-            : writeAutosave(messagesRef.current ?? [], rollsRef.current ?? []).then(() => setSinceAutosave(0)),
+            : writeAutosave(messagesRef.current ?? [], rollsRef.current ?? []).then(() => {
+                setSinceAutosave(0);
+                autosaveFailed.current = "";
+              }),
         )
-        .catch((e: unknown) => addMessage("system", `Автосохранение не удалось: ${errorText(e)}`));
+        .catch((e: unknown) => {
+          // Та же ошибка — один раз, а не под каждым ходом (0.12.0, тест на Sonnet: память
+          // браузера заполнена — строка после каждого ответа мастера).
+          const text = `Автосохранение не удалось: ${errorText(e)}`;
+          if (autosaveFailed.current === text) return;
+          autosaveFailed.current = text;
+          addMessage("system", text);
+        });
     }, 300);
   }, [addMessage]);
 
