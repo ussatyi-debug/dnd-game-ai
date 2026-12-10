@@ -1188,8 +1188,25 @@ impl Session {
             let location = self.place_name(location.trim());
             if !location.is_empty() {
                 let player_id = self.player_id();
-                if let Some(player) = self.party.iter_mut().find(|c| c.id == player_id) {
-                    player.location = location.clone();
+                // Отряд идёт с героем: спутник, который был там же, где сцена, и без поручения,
+                // переходит вместе с ней (0.12.0, тест на Sonnet: «отряд, все пятеро, идём на
+                // Канатный ряд» — сцена ушла, спутники остались в доме, и бой в проулке открылся
+                // одним героем). Оставить спутника — команда move.
+                let followers: Vec<String> = self
+                    .party
+                    .iter()
+                    .filter(|c| c.id != player_id && c.kind == crate::character::CharacterKind::Companion)
+                    .filter(|c| !self.tasks.iter().any(|t| t.character == c.id))
+                    .filter(|c| {
+                        self.same_place(&c.location, &place_before)
+                            || self.same_place(&c.location, &location)
+                    })
+                    .map(|c| c.id.clone())
+                    .collect();
+                for c in self.party.iter_mut() {
+                    if c.id == player_id || followers.contains(&c.id) {
+                        c.location = location.clone();
+                    }
                 }
                 self.scene.location = location;
             }
@@ -1859,6 +1876,31 @@ mod tests {
         s.undo_master_turn().unwrap();
         assert_eq!(s.expected_roll(), Some(&roll));
         assert_eq!(s.master_turn + 1, turn);
+    }
+
+    #[test]
+    fn party_follows_the_scene_unless_left_elsewhere() {
+        let mut s = session();
+        let home = s.scene.location.clone();
+        let ids: Vec<String> = s
+            .party
+            .iter()
+            .filter(|c| c.kind == crate::character::CharacterKind::Companion)
+            .map(|c| c.id.clone())
+            .collect();
+        for id in &ids {
+            s.move_character(id, &home).unwrap();
+        }
+        // Один остался в другом месте.
+        s.move_character(&ids[0], "Нойштадт").unwrap();
+        let lane = "Вейденбург, Канатный ряд";
+        s.change_scene(SceneChange { location: Some(lane.into()), ..Default::default() })
+            .unwrap();
+        let here = s.scene().location.clone();
+        assert_eq!(s.character(&ids[0]).unwrap().location, "Нойштадт");
+        for id in &ids[1..] {
+            assert_eq!(s.character(id).unwrap().location, here, "{id} идёт с отрядом");
+        }
     }
 
     #[test]
