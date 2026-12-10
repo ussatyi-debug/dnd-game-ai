@@ -133,6 +133,20 @@ const ROLES: &[(&str, &str)] = &[
     ("зомби", "zombie"),
 ];
 
+/// Английские id из SRD 2014, которых нет в бестиарии 2024 (0.12.0, тест на Sonnet: роль
+/// «veteran» — отказ, бой открылся только переспросом).
+const LEGACY_IDS: &[(&str, &str)] = &[
+    ("veteran", "warrior-veteran"),
+    ("thug", "tough"),
+    ("acolyte", "priest-acolyte"),
+    ("cult-fanatic", "cultist-fanatic"),
+    ("soldier", "warrior-infantry"),
+    ("goblin", "goblin-warrior"),
+    ("hobgoblin", "hobgoblin-warrior"),
+    ("kobold", "kobold-warrior"),
+    ("gnoll", "gnoll-warrior"),
+];
+
 fn fold(text: &str) -> String {
     text.trim().to_lowercase().replace('ё', "е")
 }
@@ -145,6 +159,15 @@ pub(crate) fn statblock(role: &str) -> Option<Statblock> {
     }
     if let Some(s) = statblocks().find(|s| s.id == key || fold(s.name) == key) {
         return Some(s);
+    }
+    let dashed = key.replace([' ', '_'], "-");
+    if let Some(s) = statblocks().find(|s| s.id == dashed) {
+        return Some(s);
+    }
+    if let Some((_, id)) = LEGACY_IDS.iter().find(|(old, _)| *old == dashed) {
+        if let Some(s) = statblocks().find(|s| s.id == *id) {
+            return Some(s);
+        }
     }
     // Самое длинное подходящее начало роли: «капитан стражи» раньше «стражник».
     let mut best: Option<(&str, usize)> = None;
@@ -439,6 +462,8 @@ mod tests {
         // Прогон Haiku 10.12.2026: «чемпион арены, сильный мечник» — отказ и лишний запрос.
         assert_eq!(statblock("чемпион арены, сильный мечник").unwrap().id, "gladiator");
         assert_eq!(statblock("мечник").unwrap().id, "warrior-veteran");
+        assert_eq!(statblock("veteran").unwrap().id, "warrior-veteran");
+        assert_eq!(statblock("Bandit Captain").unwrap().id, "bandit-captain");
         assert_eq!(statblock("совомедведь").unwrap().id, "owlbear");
         assert!(statblock("кто-то").is_none());
     }
