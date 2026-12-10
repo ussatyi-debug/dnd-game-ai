@@ -126,7 +126,7 @@ export default function PartyPanel({
             <div key={r.id} className="rounded-lg border border-gold/60 bg-gold/5 p-2 text-xs">
               <p>
                 Мастер предлагает принять в отряд: <span className="text-gold">{r.name}</span>
-                {r.class ? ` · ${CLASS_BY_ID.get(r.class)?.name ?? r.class}` : ""} · до {r.level} ур.
+                {r.class ? ` · ${CLASS_BY_ID.get(r.class)?.name ?? r.class}` : ""} · {r.level} ур.
               </p>
               {r.note && <p className="mt-1 text-muted">{r.note}</p>}
               <div className="mt-2 flex gap-2">
