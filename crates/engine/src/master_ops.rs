@@ -340,6 +340,18 @@ impl Session {
         let actions = point.actions;
         self.restore(point.before);
         self.expected_roll = point.expected;
+        // Готовые атаки отменённого хода остаются на повтор (переспрос, «Повторить ход»): те же
+        // броски, метки снова свободны (0.12.0, тест: при повторе бандиты бросали заново).
+        let turn = self.master_turn;
+        if let Some(p) = self.prepared.as_mut().filter(|p| p.turn + 1 == turn) {
+            p.turn = turn;
+            for f in &mut p.fighters {
+                f.waited = false;
+                for slot in &mut f.slots {
+                    slot.used = false;
+                }
+            }
+        }
         self.log(format!("Отменён ход мастера: действий — {}", actions.len()));
         Ok(actions)
     }

@@ -773,6 +773,22 @@ mod tests {
     }
 
     #[test]
+    fn retried_turn_reuses_the_prepared_rolls() {
+        let mut s = session();
+        s.start_combat(vec![troll()], false, &[]).unwrap();
+        s.mark_turn_start();
+        let lines = s.prepare_attacks().join("\n");
+        let before = s.take_turn_start();
+        s.resolve_prepared("Тролль: а1 → Никис").unwrap().unwrap();
+        s.commit_master_turn(before, vec!["атака".into()]);
+        s.undo_master_turn().unwrap();
+        // Повтор хода: те же броски, а1 снова свободна.
+        s.mark_turn_start();
+        assert_eq!(s.prepare_attacks().join("\n"), lines);
+        assert!(s.resolve_prepared("Тролль: а1 → Никис").unwrap().is_ok());
+    }
+
+    #[test]
     fn silent_fighter_and_waiting_fighter() {
         let mut s = session();
         s.start_combat(
