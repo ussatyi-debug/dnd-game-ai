@@ -108,6 +108,10 @@ const ROLES: &[(&str, &str)] = &[
     ("ассасин", "assassin"),
     ("берсерк", "berserker"),
     ("гладиатор", "gladiator"),
+    ("чемпион", "gladiator"),
+    ("дуэлян", "gladiator"),
+    ("мечник", "warrior-veteran"),
+    ("фехтовальщи", "warrior-veteran"),
     ("пират", "pirate"),
     ("капитан пират", "pirate-captain"),
     ("маг", "mage"),
@@ -388,6 +392,9 @@ mod tests {
         assert_eq!(statblock("вышибала").unwrap().id, "tough");
         assert_eq!(statblock("капитан стражи").unwrap().id, "guard-captain");
         assert_eq!(statblock("Бандит").unwrap().id, "bandit");
+        // Прогон Haiku 10.12.2026: «чемпион арены, сильный мечник» — отказ и лишний запрос.
+        assert_eq!(statblock("чемпион арены, сильный мечник").unwrap().id, "gladiator");
+        assert_eq!(statblock("мечник").unwrap().id, "warrior-veteran");
         assert!(statblock("кто-то").is_none());
     }
 
