@@ -235,7 +235,14 @@ impl Session {
             self.tick_combat();
             self.initiative_noted = false;
             let after = self.checkpoint();
-            self.undo = (after != before).then(|| Box::new(UndoPoint { before, after, actions, expected: self.turn_start_expected.clone() }));
+            self.undo = (after != before).then(|| {
+                Box::new(UndoPoint {
+                    before,
+                    after,
+                    actions,
+                    expected: self.turn_start_expected.clone(),
+                })
+            });
             return;
         }
         self.turns_since_time += 1;
@@ -279,7 +286,14 @@ impl Session {
             self.turns_without_notes += 1;
         }
         // Отменяется только последний ход мастера: ход без изменений убирает точку отмены.
-        self.undo = (after != before).then(|| Box::new(UndoPoint { before, after, actions, expected: self.turn_start_expected.clone() }));
+        self.undo = (after != before).then(|| {
+            Box::new(UndoPoint {
+                before,
+                after,
+                actions,
+                expected: self.turn_start_expected.clone(),
+            })
+        });
     }
 
     /// Дописывает к последнему ходу мастера исправленные команды (повтор после отказов движка):
@@ -296,7 +310,12 @@ impl Session {
             }
             _ => {
                 if after != before {
-                    self.undo = Some(Box::new(UndoPoint { before, after, actions, expected: self.turn_start_expected.clone() }));
+                    self.undo = Some(Box::new(UndoPoint {
+                        before,
+                        after,
+                        actions,
+                        expected: self.turn_start_expected.clone(),
+                    }));
                 }
             }
         }
@@ -1499,8 +1518,8 @@ pub(crate) fn death_line(p: &crate::profile::Profile) -> String {
 mod tests {
     use super::*;
     use crate::knowledge::NoteLayer;
-    use crate::session::ExpectedRoll;
     use crate::rng::Xoshiro256;
+    use crate::session::ExpectedRoll;
 
     fn session() -> Session {
         Session::demo(Xoshiro256::from_seed(1))
@@ -1772,7 +1791,9 @@ mod tests {
     #[test]
     fn undo_returns_the_roll_declared_before_the_turn() {
         let mut s = session();
-        let roll = ExpectedRoll { what: "атака: Длинный меч".into(), ..ExpectedRoll::default() };
+        let roll = ExpectedRoll {
+            what: "атака: Длинный меч".into(), ..ExpectedRoll::default()
+        };
         s.set_expected_roll(Some(roll.clone()));
         s.mark_turn_start();
         // Запрос мастеру снимает объявленный бросок; ход мастера меняет мир.
