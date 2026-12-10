@@ -300,7 +300,12 @@ export async function webAiGenerate(
         },
         body: JSON.stringify({
           model,
-          max_tokens: 8192,
+          // Как в приложении (src-tauri/src/ai/anthropic.rs): запас на размышления и низкая
+          // глубина у сильных моделей семейства 5 (0.12.0, тест на Sonnet 5.5 в веб-версии:
+          // по умолчанию модель размышляла на «high», лимит 8192 уходил на размышления, ход
+          // обрывался на «[[» или не приходил вовсе).
+          max_tokens: 16000,
+          ...(claudeEffort(model) ? { output_config: { effort: claudeEffort(model) } } : {}),
           // Кодекс и снимок сцены не меняются внутри сцены — помечаем их для кэша.
           system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
           messages,
@@ -344,4 +349,11 @@ export async function webAiGenerate(
   const text = choices?.[0]?.message?.content ?? "";
   if (text.trim()) return text;
   throw new Error("Яндекс вернул пустой ответ");
+}
+
+/** Глубина размышлений Claude, как в приложении: «low» у сильных моделей семейства 5. */
+function claudeEffort(model: string): string | undefined {
+  const family5 = ["fable-5", "opus-5", "sonnet-5", "haiku-5", "mythos-5"].some((k) => model.includes(k));
+  const strong = ["fable", "opus", "sonnet", "mythos"].some((k) => model.includes(k));
+  return family5 && strong ? "low" : undefined;
 }
