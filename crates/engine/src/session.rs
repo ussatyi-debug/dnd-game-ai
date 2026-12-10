@@ -860,7 +860,24 @@ impl Session {
 
     /// Объявляет бросок игрока (новый заменяет старый) или снимает его (`None`).
     pub fn set_expected_roll(&mut self, roll: Option<ExpectedRoll>) {
+        // Мастер объявил инициативу героя, а следом — другой бросок (атаку из засады), и
+        // инициатива так и не брошена (0.12.0, тест на Sonnet: очереди боя нет, проверки
+        // очерёдности молчат). Движок бросает её сам — с режимом из объявления — и остальным.
+        // Снятие объявления в начале хода (заявка игрока без броска инициативы) — тоже пропуск;
+        // вопрос вне игры — нет: инициативу игрок бросит следующей заявкой.
+        let skipped = self
+            .expected_roll
+            .as_ref()
+            .filter(|old| old.what.to_lowercase().starts_with("инициатив"))
+            .map(|old| old.mode.clone())
+            .filter(|_| !self.turn_out_of_game)
+            .filter(|_| {
+                roll.as_ref().is_none_or(|new| !new.what.to_lowercase().starts_with("инициатив"))
+            });
         self.expected_roll = roll;
+        if let Some(mode) = skipped {
+            self.roll_skipped_hero_initiative(&mode);
+        }
     }
 
     /// Выполненные команды этого хода (JSON по строке).
