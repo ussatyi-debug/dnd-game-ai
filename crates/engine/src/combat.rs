@@ -2739,6 +2739,12 @@ mod tests {
         s.change_hp(&mate, crate::master_ops::HpChange::Damage(500)).unwrap();
         let line = s.downed_lines().join("\n");
         assert!(line.contains("на 0 хитов") && line.contains("не стабилизирован"), "{line}");
+        assert!(line.contains("«Стабилен»") && !line.contains("каждый ход"), "{line}");
+        // Герой вне боя бросает спасброски, пока его не стабилизируют.
+        let hero = s.party().iter().find(|c| c.kind == CharacterKind::Player).unwrap().id.clone();
+        s.change_hp(&hero, crate::master_ops::HpChange::Damage(500)).unwrap();
+        let line = s.downed_lines().join("\n");
+        assert!(line.contains("спасбросок от смерти каждый ход"), "{line}");
         s.start_combat(vec![foe("Тролль", 94)], false, &[]).unwrap();
         let line = s.downed_lines().join("\n");
         assert!(line.contains("на 0 хитов в бою") && line.contains("провалов 0 из 3"), "{line}");
