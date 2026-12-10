@@ -1167,7 +1167,17 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
                     out.push_str("\n\n");
                 }
                 out.push_str(&hit.text);
-                let tail = rest.trim_start_matches([' ', '\t']);
+                // Метка внутри фразы: точка за ней и «и» между двумя метками — не отдельные
+                // абзацы («урон 8\n\n.», «урон 6\n\nи\n\n…», 0.12.0, тест на Sonnet).
+                let mut tail = rest
+                    .trim_start_matches([' ', '\t'])
+                    .trim_start_matches(['.', ',', ';'])
+                    .trim_start_matches([' ', '\t']);
+                if let Some(next) =
+                    tail.strip_prefix('и').filter(|t| t.trim_start().starts_with("[["))
+                {
+                    tail = next.trim_start();
+                }
                 if !tail.is_empty() && !tail.starts_with('\n') {
                     out.push_str("\n\n");
                     rest = tail;
@@ -2152,12 +2162,24 @@ mod tests {
         let mut s = session();
         crate::combat::run_combat(
             &mut s,
-            &json!({"cmd":"combat","start":true,"foes":[{"name":"Вор","role":"бандит"}]}),
+            &json!({"cmd":"combat","start":true,"foes":[{"name":"Вор","role":"ветеран"}]}),
         )
         .unwrap();
         s.prepare_attacks();
         let turn = resolve_pool(&mut s, "Вор медлит: [[Вор: ждёт]].\n\nДальше.", false);
         assert_eq!(turn.text, "Вор медлит.\n\nДальше.");
+        // Две метки в одной фразе — без «.» и «и» отдельными абзацами (новый ход — новые атаки).
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        s.prepare_attacks();
+        let hero = "Гюнтер";
+        let text = format!("Вор рубит: [[Вор: а1 → {hero}]] и [[Вор: а2 → {hero}]]. Дальше.");
+        let turn = resolve_pool(&mut s, &text, false);
+        assert!(
+            !turn.text.contains("\n\nи\n\n") && !turn.text.contains("\n\n.\n"),
+            "{}",
+            turn.text
+        );
+        assert!(turn.text.ends_with("\n\nДальше."), "{}", turn.text);
     }
 
     #[test]
