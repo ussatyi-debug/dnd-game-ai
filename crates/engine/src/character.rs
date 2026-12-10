@@ -277,6 +277,9 @@ impl Character {
     pub fn apply_rest(&mut self, rest: RestKind) -> Vec<String> {
         if rest == RestKind::Long {
             self.hit_points.current = self.hit_points.max;
+            // Временные хиты длятся до длительного отдыха (PHB 2024; 0.12.0, тест: «+11» от
+            // Благословения Тёмного пережили ночь).
+            self.hit_points.temporary = 0;
             if let Some(sc) = self.spellcasting.as_mut() {
                 sc.can_prepare = true;
             }
@@ -381,8 +384,10 @@ mod tests {
         nikis.resource_mut("feat.lucky").unwrap().spend(2).unwrap();
         nikis.resource_mut("pact.slots").unwrap().spend(2).unwrap();
 
+        nikis.hit_points.temporary = 11;
         let restored = nikis.apply_rest(RestKind::Short);
         assert_eq!(restored, vec!["Ячейки договора (5 круг)".to_string()]);
+        assert_eq!(nikis.hit_points.temporary, 11, "короткий отдых временные хиты не снимает");
         assert_eq!(nikis.resource("feat.lucky").unwrap().current(), 3);
         assert_eq!(nikis.hit_points.current, 20);
 
@@ -390,6 +395,7 @@ mod tests {
         assert!(restored.contains(&"Везунчик".to_string()));
         assert_eq!(nikis.resource("feat.lucky").unwrap().current(), 5);
         assert_eq!(nikis.hit_points.current, nikis.hit_points.max);
+        assert_eq!(nikis.hit_points.temporary, 0, "длительный отдых снимает временные хиты");
     }
 
     #[test]
