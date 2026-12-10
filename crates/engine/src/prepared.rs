@@ -683,6 +683,8 @@ impl Session {
         let Some(silent) = self.silent_after(text) else { return Vec::new() };
         let before = self.checkpoint();
         let mut out = Vec::new();
+        let mut waiting = Vec::new();
+        let story = fold(text);
         for name in silent {
             let party = self
                 .combat
@@ -695,7 +697,18 @@ impl Session {
                 .map_or(0, |f| f.slots.len());
             if !party {
                 let _ = self.resolve_prepared(&format!("{name}: ждёт"));
-                out.push(format!("{name} выжидает — ход пропущен"));
+                waiting.push(name);
+                continue;
+            }
+            // Спутник есть в рассказе — мастер описал его действие (бежит, прикрывает, лечит):
+            // не атака (0.12.0, тест на Sonnet: Валерия «закрывает вас от стрелков», а движок
+            // ударил ею бандита кадилом за 60 футов).
+            let named = name
+                .split(|ch: char| !ch.is_alphabetic())
+                .filter(|w| w.chars().count() > 3)
+                .any(|w| story.contains(&fold(w).chars().take(4).collect::<String>()));
+            if named {
+                let _ = self.resolve_prepared(&format!("{name}: ждёт"));
                 continue;
             }
             for n in 1..=slots {
@@ -705,6 +718,9 @@ impl Session {
                     out.push(hit.text);
                 }
             }
+        }
+        if !waiting.is_empty() {
+            out.push(format!("Выжидают, ход пропущен: {}", waiting.join(", ")));
         }
         if !out.is_empty() {
             let action = format!("доиграно движком: {}", out.join("; "));
@@ -912,9 +928,23 @@ mod tests {
         let corvus = s.party().iter().find(|c| c.id == "npc.corvus").unwrap().name.clone();
         let lines = s.prepared_fill("Тролль рычит. Никис, ваш ход.");
         assert!(lines.iter().any(|l| l.starts_with(&format!("{corvus} → Тролль"))), "{lines:?}");
-        assert!(lines.contains(&"Тролль выжидает — ход пропущен".to_string()), "{lines:?}");
+        assert!(lines.contains(&"Выжидают, ход пропущен: Тролль".to_string()), "{lines:?}");
         // Все сходили — второй раз нечего доигрывать.
         assert!(s.prepared_fill("Никис, ваш ход.").is_empty());
+        assert!(s.prepared_missing().0.is_empty());
+    }
+
+    #[test]
+    fn companion_named_in_the_story_is_not_made_to_strike() {
+        let mut s = session();
+        s.start_combat(vec![troll()], false, &[]).unwrap();
+        s.mark_turn_start();
+        s.prepare_attacks();
+        s.combat.as_mut().unwrap().opened_turn = 0;
+        s.master_turn = 5;
+        s.prepared.as_mut().unwrap().turn = 5;
+        let lines = s.prepared_fill("Корвус уходит в тень у бочек. Никис, ваш ход.");
+        assert!(!lines.iter().any(|l| l.starts_with("Корвус")), "{lines:?}");
         assert!(s.prepared_missing().0.is_empty());
     }
 
