@@ -461,8 +461,10 @@ pub struct Session {
     pub(crate) hero_last_attack: Option<(u64, bool)>,
     /// Попадания последней серии атак героя одним броском (лучи): ход мастера, атака, крит
     /// по каждому попаданию — урон за них игрок бросает одним броском (0.11.3). В сохранение
-    /// не идёт.
+    /// идёт без хода мастера (0.12.0).
     pub(crate) hero_series: Option<HeroSeries>,
+    /// Последний понятый город сцены: место без города («Обитель у Соляных ворот») берёт его.
+    pub(crate) city: Option<String>,
     /// В этом ходу мастера в бою действовал кто-то кроме героя — прошёл раунд для срока
     /// «Возрождения» (0.11.3). В сохранение не идёт.
     pub(crate) turn_others_acted: bool,
@@ -654,6 +656,7 @@ impl Session {
             turn_written: String::new(),
             hero_last_attack: None,
             hero_series: None,
+            city: None,
             turn_others_acted: false,
             death_save_due: true,
             hit_dice_offer_turn: None,

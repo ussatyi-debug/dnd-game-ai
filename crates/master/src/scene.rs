@@ -639,8 +639,31 @@ pub const POOL_PER_DIE: usize = 8;
 /// потому не входит в кэшируемый снимок.
 fn scene_now_lines(session: &Session) -> Vec<String> {
     let scene = session.scene();
-    let mut out =
-        vec![format!("День {}, {}; место — {}", scene.day, scene.time_shown(), scene.location)];
+    // Город сцены — прямо (0.12.0, тест на Sonnet: допрос в Вейденбурге, а пленник «Нойштадт
+    // велик»; Коронная Палата — в Нойштадте, хотя шли в Вейденбург).
+    let city = session.scene_city();
+    // Город уже назван в месте: основа последнего слова названия («Вейденбург» → «вейденбу»).
+    let mentioned = |place: &str, city: &str| {
+        let low = place.to_lowercase().replace('ё', "е");
+        let last = city.to_lowercase().replace('ё', "е");
+        let last = last.split_whitespace().last().unwrap_or("").to_string();
+        let n = last.chars().count();
+        let stem: String = last.chars().take(if n > 5 { n - 2 } else { n }).collect();
+        !stem.is_empty() && low.contains(&stem)
+    };
+    let own = session.place_city(&scene.location);
+    let city_note = match (&city, &own) {
+        (Some(c), _) if mentioned(&scene.location, c) => String::new(),
+        (Some(c), Some(_)) => format!(", {c}"),
+        (Some(c), None) => format!(" (город — {c}, по прошлой сцене)"),
+        _ => String::new(),
+    };
+    let mut out = vec![format!(
+        "День {}, {}; место — {}{city_note}",
+        scene.day,
+        scene.time_shown(),
+        scene.location
+    )];
     let party: Vec<String> = session
         .party()
         .iter()
@@ -656,7 +679,12 @@ fn scene_now_lines(session: &Session) -> Vec<String> {
             let away = if session.same_place(&c.location, &scene.location) {
                 String::new()
             } else {
-                format!(", не здесь — {} (в сцене его нет)", c.location)
+                let other = session
+                    .place_city(&c.location)
+                    .filter(|o| Some(o) != city.as_ref() && !mentioned(&c.location, o))
+                    .map(|o| format!(", {o}"))
+                    .unwrap_or_default();
+                format!(", не здесь — {}{other} (в сцене его нет)", c.location)
             };
             format!("{} [{}] хиты {}/{}{temp}{away}", c.name, c.id, hp.current, hp.max)
         })
@@ -1547,7 +1575,7 @@ mod tests {
         go(&mut s, "Подвал таверны");
         let cellar = master_request(&mut s, "x", "", false, false);
         assert_eq!(inn.system, cellar.system);
-        assert!(cellar.turn.contains("место — Подвал таверны"), "{}", cellar.turn);
+        assert!(cellar.turn.contains("место — Подвал таверны, Таверна «Бочка»"), "{}", cellar.turn);
         go(&mut s, "Порт");
         assert_ne!(inn.system, master_request(&mut s, "x", "", false, false).system);
     }
@@ -1584,6 +1612,21 @@ mod tests {
         let req = master_request(&mut s, "x", "", false, false);
         assert!(req.system.contains("Отряд прибыл в город."));
         assert!(req.turn.contains(&format!("нет пересказа Дня {}", today + 1)));
+    }
+
+    #[test]
+    fn scene_line_names_the_city() {
+        let mut s = session();
+        let go = |s: &mut Session, place: &str| {
+            crate::apply_directives(
+                s,
+                &format!("```engine\n{{\"cmd\":\"scene\",\"location\":\"{place}\"}}\n```"),
+            );
+        };
+        go(&mut s, "Вейденбург, Канатный ряд");
+        go(&mut s, "Старая обитель у Соляных ворот");
+        let line = &scene_now_lines(&s)[0];
+        assert!(line.ends_with("(город — Вейденбург, по прошлой сцене)"), "{line}");
     }
 
     #[test]

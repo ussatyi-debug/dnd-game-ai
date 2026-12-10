@@ -648,6 +648,92 @@ impl Session {
             || (ha == hb && ha.chars().count() >= 4 && ha != ka && hb != kb && ha.contains(' '))
     }
 
+    /// Город или земля места (0.12.0, тест на Sonnet: мастер путал Вейденбург и Нойштадт):
+    /// верхняя карточка цепочки родителей, «группа» созданной карточки, начало «Город, место»
+    /// или имя известного города в названии. `None` — не понять.
+    pub fn place_city(&self, location: &str) -> Option<String> {
+        let location = location.trim();
+        if location.is_empty() {
+            return None;
+        }
+        if let Some(id) = self.place_card(location) {
+            return Some(self.card_city(&id));
+        }
+        if let Some((head, _)) = location.split_once(',') {
+            let head = head.trim();
+            if let Some(id) = self.place_card(head) {
+                return Some(self.card_city(&id));
+            }
+            if head.chars().count() >= 3 {
+                return Some(head.to_string());
+            }
+        }
+        let words: Vec<String> = fold(location)
+            .split(|c: char| !c.is_alphabetic() && c != '-')
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect();
+        self.kb_cards
+            .iter()
+            .filter(|c| c.id.starts_with("loc.") && c.parent.is_none())
+            .find(|c| {
+                let last = fold(&c.title);
+                let last = last.split_whitespace().last().unwrap_or("");
+                let n = last.chars().count();
+                n >= 8 && {
+                    let stem: String = last.chars().take(n - 2).collect();
+                    words.iter().any(|w| w.starts_with(&stem))
+                }
+            })
+            .map(|c| c.title.clone())
+    }
+
+    /// Карточка места по id в начале строки или по названию целиком.
+    fn place_card(&self, text: &str) -> Option<String> {
+        let first = text.split([' ', ',']).next().unwrap_or("");
+        let known = |id: &str| {
+            self.custom_cards.iter().any(|c| c.id == id) || self.kb_cards.iter().any(|c| c.id == id)
+        };
+        if first.contains('.') && known(first) {
+            return Some(first.to_string());
+        }
+        let key = fold(text);
+        self.custom_cards
+            .iter()
+            .find(|c| c.section != "known" && fold(&c.title) == key)
+            .map(|c| c.id.clone())
+            .or_else(|| {
+                self.kb_cards
+                    .iter()
+                    .find(|c| c.id.starts_with("loc.") && fold(&c.title) == key)
+                    .map(|c| c.id.clone())
+            })
+    }
+
+    /// Верхнее место цепочки родителей; у созданной карточки без родителя — её «группа».
+    fn card_city(&self, id: &str) -> String {
+        let mut at = id.to_string();
+        for _ in 0..6 {
+            match self.card_parent(&at) {
+                Some(p) if p != at => at = p,
+                _ => break,
+            }
+        }
+        if at == id {
+            if let Some(g) =
+                self.custom_cards.iter().find(|c| c.id == id).and_then(|c| c.group.clone())
+            {
+                return g;
+            }
+        }
+        self.card_title(&at)
+    }
+
+    /// Город сцены: по месту сцены, а если по нему не понять — прежний.
+    pub fn scene_city(&self) -> Option<String> {
+        self.place_city(&self.scene.location).or_else(|| self.city.clone())
+    }
+
     /// Родитель места (город для здания): id карточки-родителя, если он указан.
     pub fn card_parent(&self, id: &str) -> Option<String> {
         self.custom_cards
@@ -1870,6 +1956,43 @@ mod tests {
         }
         assert!(s.notes().iter().find(|n| n.id == timer).unwrap().done);
         assert!(s.due_notes().is_empty());
+    }
+
+    #[test]
+    fn place_city_from_cards_head_and_name() {
+        let mut s = Session::demo(Xoshiro256::from_seed(1));
+        let card = |id: &str, title: &str, parent: Option<&str>| KbCard {
+            id: id.into(),
+            title: title.into(),
+            layer: "world".into(),
+            status: None,
+            summary: String::new(),
+            text: String::new(),
+            parent: parent.map(str::to_string),
+        };
+        s.set_kb_cards(vec![
+            card("loc.weidenburg", "Вольный город Вейденбург", None),
+            card("loc.neustadt", "Нойштадт", None),
+            card("loc.third_pier", "Третий пирс и склады «Чёрного Якоря»", Some("loc.weidenburg")),
+        ]);
+        let city = |s: &Session, l: &str| s.place_city(l);
+        assert_eq!(city(&s, "loc.third_pier"), Some("Вольный город Вейденбург".into()));
+        assert_eq!(
+            city(&s, "Третий пирс и склады «Чёрного Якоря»"),
+            Some("Вольный город Вейденбург".into())
+        );
+        assert_eq!(city(&s, "Кроу-Рок, допросная"), Some("Кроу-Рок".into()));
+        assert_eq!(city(&s, "Двор викария в Нойштадте"), Some("Нойштадт".into()));
+        assert_eq!(
+            city(&s, "Канатный ряд у вейденбургской гавани"),
+            Some("Вольный город Вейденбург".into())
+        );
+        assert_eq!(city(&s, "Старая обитель у Соляных ворот"), None);
+        // Место без города берёт прежний город сцены.
+        s.scene.location = "Нойштадт, двор".into();
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        s.scene.location = "Старая обитель у Соляных ворот".into();
+        assert_eq!(s.scene_city(), Some("Нойштадт".into()));
     }
 
     fn session() -> Session {

@@ -364,6 +364,7 @@ impl Session {
         self.last_long_rest = save.last_long_rest;
         // Возраст серии считается от загрузки: счётчик ходов мастера в сейв не идёт.
         self.hero_series = save.hero_series.map(|(label, hits)| (self.master_turn, label, hits));
+        self.city = None;
         self.tasks = save.tasks.into_iter().filter(|t| ids.contains(&t.character)).collect();
         self.chat_archive.clear();
         self.repair_links();

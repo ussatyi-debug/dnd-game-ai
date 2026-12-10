@@ -234,6 +234,7 @@ impl Session {
         // мастер не прислал или движок её не узнал — старая сводка тянула бы мастера в прошлое.
         let turn = self.master_turn;
         self.master_turn += 1;
+        self.city = self.scene_city();
         self.turn_narration.clear();
         self.turn_written.clear();
         self.turn_start = None;
