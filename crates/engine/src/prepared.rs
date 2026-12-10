@@ -71,6 +71,8 @@ struct Target {
     downed: bool,
     /// Хиты сейчас (с временными); `None` — не известны.
     hp: Option<i64>,
+    /// Провалы спасбросков от смерти у лежащего.
+    fails: u8,
 }
 
 fn fold(text: &str) -> String {
@@ -265,7 +267,13 @@ impl Session {
             }
             if f.party_id.is_empty() {
                 if let Some(ac) = f.ac {
-                    out.push(Target { name: f.name.clone(), ac, downed: false, hp: f.hp_left() });
+                    out.push(Target {
+                        name: f.name.clone(),
+                        ac,
+                        downed: false,
+                        hp: f.hp_left(),
+                        fails: 0,
+                    });
                 }
             } else if let Some(c) = self.party.iter().find(|c| c.id == f.party_id) {
                 if c.is_dead() || c.kind == CharacterKind::Familiar {
@@ -276,6 +284,7 @@ impl Session {
                     ac: c.armor_class,
                     downed: c.hit_points.current == 0,
                     hp: Some(i64::from(c.hit_points.current) + i64::from(c.hit_points.temporary)),
+                    fails: c.profile.death_failures,
                 });
             }
         }
@@ -386,8 +395,20 @@ impl Session {
                         let adv = slot.d20[0].max(slot.d20[1]);
                         let total = i64::from(adv) + i64::from(o.attack.bonus);
                         let (hit, crit) = hits(adv, total, t.ac);
+                        // Третий провал — смерть: мастер видит это до рассказа (0.12.0, тест на
+                        // Sonnet: рассказ «ещё один провал станет последним», а герой погиб).
+                        let fails = t.fails.saturating_add(match (hit, crit) {
+                            (true, true) => 2,
+                            (true, false) => 1,
+                            _ => 0,
+                        });
+                        let dies = if hit && fails >= 3 {
+                            " — третий провал: умрёт"
+                        } else {
+                            ""
+                        };
                         text.push_str(&format!(
-                            "; по лежащему {} (преимущество) — {total}: {}",
+                            "; по лежащему {} (преимущество) — {total}: {}{dies}",
                             t.name,
                             match (hit, crit) {
                                 (true, true) => "крит, два провала спасброска",
@@ -1114,7 +1135,15 @@ mod tests {
         let hero = s.party().iter().find(|c| c.kind == CharacterKind::Player).unwrap().clone();
         let full = hero.hit_points.current + hero.hit_points.temporary;
         s.change_hp(&hero.id, HpChange::Damage(full)).unwrap();
-        s.prepare_attacks();
+        s.character_mut(&hero.id).unwrap().profile.death_failures = 2;
+        let block = s.prepare_attacks().join("\n");
+        // Два провала уже есть: попадание по лежащему — третий, мастер видит «умрёт».
+        for part in block.split("по лежащему").skip(1) {
+            let part = part.split(['|', '\n']).next().unwrap_or_default();
+            assert!(part.contains("промах") || part.contains("умрёт"), "{block}");
+        }
+        assert!(block.contains("по лежащему"), "{block}");
+        s.character_mut(&hero.id).unwrap().profile.death_failures = 0;
         let hit = s.resolve_prepared("Тролль: а1 → Никис").unwrap().unwrap();
         assert!(hit.text.contains("лежит на 0 хитов"), "{}", hit.text);
         let fails = s.party().iter().find(|c| c.id == hero.id).unwrap().profile.death_failures;
