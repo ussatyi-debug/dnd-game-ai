@@ -424,9 +424,13 @@ export default function App() {
     expectedRoll()
       .then((e) => {
         const key = e ? JSON.stringify(e) : "";
-        if (key === expectedKey.current) return;
-        expectedKey.current = key;
-        setRollQueueItems(e ? rollQueue(e) : []);
+        // Очередь лотка — только при новом объявлении; строка «🎲 Бросок» — под каждым ответом,
+        // где бросок объявлен (0.12.0, тест на Sonnet: тот же бросок, объявленный ходом позже, —
+        // строки под ответом не было, лоток просил, а игрок не видел).
+        if (key !== expectedKey.current) {
+          expectedKey.current = key;
+          setRollQueueItems(e ? rollQueue(e) : []);
+        }
         // Что и какими кубами бросать — строкой под ответом мастера: модель не всегда называет.
         if (e) {
           const line = rollAskLine(e);
