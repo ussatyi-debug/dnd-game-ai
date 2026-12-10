@@ -790,8 +790,11 @@ impl Session {
     /// Попадания последней серии атак героя с целью каждого: (крит, цель).
     fn hero_series_of(&self, label: &str) -> Option<&Vec<(bool, String)>> {
         let (turn, attack, hits) = self.hero_series.as_ref()?;
+        // Круг в скобках не в счёт: «атака: Палящий луч» и «урон: Палящий луч (5 круг)» — одна
+        // серия (0.12.0, тест на Sonnet: урон четырёх попавших лучей сведён к 2d6 «по листу»).
         let name = |l: &str| {
-            fold(l.split_once(':').map_or(l, |(_, r)| r).split('→').next().unwrap_or("").trim())
+            let n = l.split_once(':').map_or(l, |(_, r)| r).split('→').next().unwrap_or("");
+            fold(n.split('(').next().unwrap_or("").trim())
         };
         (turn + 1 >= self.master_turn && !hits.is_empty() && name(label) == name(attack))
             .then_some(hits)
@@ -2887,6 +2890,24 @@ mod tests {
         assert!(note.contains("не записан"), "{note}");
         let c = s.combat().unwrap();
         assert_eq!(c.fighters[c.find("Арбалетчик").unwrap()].damage, 0);
+    }
+
+    #[test]
+    fn series_damage_label_with_circle_is_the_same_series() {
+        let mut s = session();
+        s.start_combat(vec![foe("Ветеран", 60)], false, &[]).unwrap();
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        let roll = crate::session::PlayerRoll {
+            label: "атака: Палящий луч".into(),
+            dice: vec![15, 14, 2],
+            each: vec![15, 14, 2],
+            modifier: 5,
+            d20: true,
+            ..Default::default()
+        };
+        s.set_turn_ask(crate::session::TurnAsk { roll: Some(roll), ..Default::default() });
+        s.apply_hero_roll().unwrap();
+        assert_eq!(s.hero_series_hits("урон: Палящий луч (5 круг)"), Some(vec![false, false]));
     }
 
     #[test]
