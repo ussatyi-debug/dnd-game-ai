@@ -1289,6 +1289,16 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
             };
             session.note_master_roll(&line);
             session.note_combat_roll(l.kind, &l.actor, &target_name, value, &line);
+            // Урон числом члену отряда — в лист (0.12.0, тест на Sonnet: «Огненный шар» мага —
+            // [[25 > npc.brokk | урон: Огненный шар]], а хиты Брокка остались 124/124).
+            if l.kind == CombatRollKind::Damage && apply_damage && !hidden && value > 0 {
+                if let Some(id) = target.and_then(|t| find_character(session, t).ok()) {
+                    commands.push(
+                        json!({ "cmd": "hp", "character": id, "damage": value, "roll": true })
+                            .to_string(),
+                    );
+                }
+            }
             continue;
         }
         // Внезапность и засада по правилам 2024: застигнутый бросает с помехой, скрытый — с
@@ -2025,6 +2035,17 @@ mod tests {
         // Подпись по имени противника, похожему на оружие героя, — не бросок героя.
         assert!(hero_damage_label(&s, "Арбалетчик").is_none());
         assert!(hero_damage_label(&s, "Вор").is_none());
+    }
+
+    #[test]
+    fn number_damage_to_a_member_goes_to_the_sheet() {
+        let mut s = session();
+        let turn = resolve_pool(&mut s, "Огонь. [[25 > npc.brokk | урон: Огненный шар]]", true);
+        assert!(
+            turn.commands.contains("npc.brokk") && turn.commands.contains("\"damage\":25"),
+            "{}",
+            turn.commands
+        );
     }
 
     #[test]
