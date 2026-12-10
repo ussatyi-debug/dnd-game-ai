@@ -1374,9 +1374,16 @@ fn drop_service_sentences(text: &str) -> String {
         let note = !s.trim_start().starts_with('—')
             && words.first().is_some_and(|w| ["отмечаю", "записываю", "фиксирую"].contains(w))
             && words.len() <= 3;
+        // «Двадцать пять пунктов урона обрушиваются…», «осталось пять хитов» — числа урона и хитов
+        // пересказом (0.12.0, тест на Sonnet): строку уже показал движок.
+        let told_points = !s.trim_start().starts_with('—')
+            && words.windows(2).any(|p| {
+                number(p[0]) && ["пункт", "очк", "хит"].iter().any(|k| p[1].starts_with(k))
+            });
         bare_total
             || told_total
             || note
+            || told_points
             || words.iter().any(|w| WORDS.iter().any(|k| w.starts_with(k)))
     };
     let mut aside = false;
@@ -2114,6 +2121,13 @@ mod tests {
             "Лодочник лежит без сознания. Ваш ход."
         );
         assert_eq!(drop_service_sentences("— Записываю, господин."), "— Записываю, господин.");
+        assert_eq!(
+            drop_service_sentences(
+                "Двадцать пять пунктов урона обрушиваются на охранника. Он оседает на колено."
+            ),
+            "Он оседает на колено."
+        );
+        assert_eq!(drop_service_sentences("Семь стражей у ворот."), "Семь стражей у ворот.");
         assert_eq!(
             clean_reply("Бросьте лечение.\n\nENGINE\n\nНикис ждёт."),
             "Бросьте лечение.\n\n\nНикис ждёт."
