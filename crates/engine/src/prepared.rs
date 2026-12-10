@@ -69,6 +69,8 @@ struct Target {
     name: String,
     ac: i32,
     downed: bool,
+    /// Хиты сейчас (с временными); `None` — не известны.
+    hp: Option<i64>,
 }
 
 fn fold(text: &str) -> String {
@@ -259,7 +261,7 @@ impl Session {
             }
             if f.party_id.is_empty() {
                 if let Some(ac) = f.ac {
-                    out.push(Target { name: f.name.clone(), ac, downed: false });
+                    out.push(Target { name: f.name.clone(), ac, downed: false, hp: f.hp_left() });
                 }
             } else if let Some(c) = self.party.iter().find(|c| c.id == f.party_id) {
                 if c.is_dead() || c.kind == CharacterKind::Familiar {
@@ -269,6 +271,7 @@ impl Session {
                     name: c.name.clone(),
                     ac: c.armor_class,
                     downed: c.hit_points.current == 0,
+                    hp: Some(i64::from(c.hit_points.current) + i64::from(c.hit_points.temporary)),
                 });
             }
         }
@@ -362,6 +365,17 @@ impl Session {
                     let dmg = if nat == 20 { o.crit_damage } else { o.damage };
                     if nat != 1 {
                         text.push_str(&format!("; урон {dmg}"));
+                        // Кто от этого удара упадёт — мастер видит до рассказа (0.12.0, тест:
+                        // «Корвус падает без сознания», а рассказ — «продолжает стоять»).
+                        let falls: Vec<&str> = targets
+                            .iter()
+                            .filter(|t| !t.downed && (nat == 20 || total >= i64::from(t.ac)))
+                            .filter(|t| t.hp.is_some_and(|hp| hp <= i64::from(dmg)))
+                            .map(|t| t.name.as_str())
+                            .collect();
+                        if !falls.is_empty() {
+                            text.push_str(&format!(" — упадёт: {}", falls.join(", ")));
+                        }
                     }
                     // Лежащий на 0 — с преимуществом: второй куб.
                     for t in targets.iter().filter(|t| t.downed) {
@@ -786,6 +800,19 @@ mod tests {
         s.mark_turn_start();
         assert_eq!(s.prepare_attacks().join("\n"), lines);
         assert!(s.resolve_prepared("Тролль: а1 → Никис").unwrap().is_ok());
+    }
+
+    #[test]
+    fn prepared_line_tells_who_falls() {
+        let mut s = session();
+        for c in &mut s.party {
+            c.hit_points.current = 1;
+            c.hit_points.temporary = 0;
+            c.armor_class = 1;
+        }
+        s.start_combat(vec![troll()], false, &[]).unwrap();
+        let lines = s.prepare_attacks().join("\n");
+        assert!(lines.contains("упадёт: "), "{lines}");
     }
 
     #[test]

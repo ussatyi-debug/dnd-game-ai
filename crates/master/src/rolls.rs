@@ -1082,7 +1082,18 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
         // движок бросил до рассказа.
         match session.resolve_prepared(raw) {
             Some(Ok(hit)) => {
+                // Строка исхода — отдельным абзацем: описание удара мастер пишет на той же
+                // строке, что и метку, и оно слипалось с исходом (0.12.0, тест).
+                if !out.is_empty() && !out.ends_with('\n') {
+                    out.truncate(out.trim_end_matches([' ', '\t']).len());
+                    out.push_str("\n\n");
+                }
                 out.push_str(&hit.text);
+                let tail = rest.trim_start_matches([' ', '\t']);
+                if !tail.is_empty() && !tail.starts_with('\n') {
+                    out.push_str("\n\n");
+                    rest = tail;
+                }
                 if let Some(d20) = hit.d20 {
                     rolls.push(MasterRoll {
                         who: hit.actor.clone(),
