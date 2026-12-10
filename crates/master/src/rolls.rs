@@ -493,6 +493,9 @@ fn familiar_roll(session: &Session, what: &str) -> Option<SheetRoll> {
         }
     })?;
     let (_, modifier, label) = check_modifier(session, &c.id, skill.trim()).ok()?;
+    let mut chars = label.chars();
+    let label: String =
+        chars.next().into_iter().flat_map(char::to_uppercase).chain(chars).collect();
     Some(SheetRoll {
         label: format!("{label}: {}", c.name),
         modifier,
