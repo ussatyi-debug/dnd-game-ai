@@ -1195,7 +1195,9 @@ impl Session {
                 let followers: Vec<String> = self
                     .party
                     .iter()
-                    .filter(|c| c.id != player_id && c.kind == crate::character::CharacterKind::Companion)
+                    .filter(|c| {
+                        c.id != player_id && c.kind == crate::character::CharacterKind::Companion
+                    })
                     .filter(|c| !self.tasks.iter().any(|t| t.character == c.id))
                     .filter(|c| {
                         self.same_place(&c.location, &place_before)
@@ -1894,8 +1896,7 @@ mod tests {
         // Один остался в другом месте.
         s.move_character(&ids[0], "Нойштадт").unwrap();
         let lane = "Вейденбург, Канатный ряд";
-        s.change_scene(SceneChange { location: Some(lane.into()), ..Default::default() })
-            .unwrap();
+        s.change_scene(SceneChange { location: Some(lane.into()), ..Default::default() }).unwrap();
         let here = s.scene().location.clone();
         assert_eq!(s.character(&ids[0]).unwrap().location, "Нойштадт");
         for id in &ids[1..] {
