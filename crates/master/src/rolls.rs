@@ -1074,7 +1074,14 @@ fn push_value(out: &mut String, rest: &str, label: Option<&str>, value: i64) -> 
     let after_sentence = before.ends_with(['.', '!', '?', '…'])
         || (before.ends_with(|c: char| c.is_ascii_digit()) && before.contains(" — "));
     match label.filter(|_| !only) {
-        Some(l) if before.is_empty() && (after.is_empty() || after == ".") => {
+        // В начале строки: одно выражение или перед новой фразой («[[…]] Ноги подламываются» —
+        // голое «9» в начале абзаца, 0.12.0, тест на Sonnet).
+        Some(l)
+            if before.is_empty()
+                && (after.is_empty()
+                    || after == "."
+                    || after.starts_with(|c: char| c.is_uppercase() || c == '«')) =>
+        {
             out.push_str(&format!("{l} — {value}"));
             true
         }
@@ -1095,7 +1102,7 @@ fn push_value(out: &mut String, rest: &str, label: Option<&str>, value: i64) -> 
 /// мастера («(попадание)», «— промах») остаётся на строке.
 fn push_text(out: &mut String, own_line: bool, chunk: &str) {
     let tail = chunk.trim_start_matches([' ', '\t']);
-    if own_line && tail.starts_with(|c: char| c.is_alphabetic() || c == '«') {
+    if own_line && tail.starts_with(|c: char| c.is_uppercase() || c == '«') {
         out.push_str("\n\n");
         out.push_str(tail);
     } else {
@@ -1127,6 +1134,31 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
         // Метка готовой атаки (пак 0.12.0, H2): «Тролль 1: а1 → Гюнтер» — исход, урон и крит
         // движок бросил до рассказа.
         match session.resolve_prepared(raw) {
+            // «Ждёт» без строки исхода: метка уходит вместе с подводкой к ней («кадило не
+            // поднимает: [[Валерия: ждёт]].» читалось «не поднимает:\n\n.», 0.12.0, тест на Sonnet).
+            Some(Ok(hit)) if hit.text.trim().is_empty() => {
+                let kept = out.trim_end().len();
+                let broke = out[kept..].contains('\n');
+                out.truncate(kept);
+                while out.ends_with([':', '—', '–', ',']) {
+                    out.pop();
+                    out.truncate(out.trim_end().len());
+                }
+                let mut tail = rest.trim_start_matches([' ', '\t']);
+                if tail.starts_with('.')
+                    && (out.is_empty() || out.ends_with(['.', '!', '?', '…', '»']))
+                {
+                    tail = tail[1..].trim_start_matches([' ', '\t']);
+                }
+                if !out.is_empty()
+                    && !tail.is_empty()
+                    && !tail.starts_with(['\n', '.', ',', '!', '?'])
+                {
+                    out.push_str(if broke { "\n\n" } else { " " });
+                }
+                rest = tail;
+                continue;
+            }
             Some(Ok(hit)) => {
                 // Строка исхода — отдельным абзацем: описание удара мастер пишет на той же
                 // строке, что и метку, и оно слипалось с исходом (0.12.0, тест).
@@ -2112,6 +2144,19 @@ mod tests {
     }
 
     #[test]
+    fn waiting_label_takes_its_lead_in_along() {
+        let mut s = session();
+        crate::combat::run_combat(
+            &mut s,
+            &json!({"cmd":"combat","start":true,"foes":[{"name":"Вор","role":"бандит"}]}),
+        )
+        .unwrap();
+        s.prepare_attacks();
+        let turn = resolve_pool(&mut s, "Вор медлит: [[Вор: ждёт]].\n\nДальше.", false);
+        assert_eq!(turn.text, "Вор медлит.\n\nДальше.");
+    }
+
+    #[test]
     fn pool_values_after_a_sentence_get_their_labels() {
         let mut s = session();
         s.deal_dice_pool(8);
@@ -2122,6 +2167,14 @@ mod tests {
         );
         assert!(turn.text.contains("\n\nспасбросок ЛОВ: Корвус — "), "{}", turn.text);
         assert!(turn.text.contains("\n\nспасбросок ЛОВ: Гюнтер — "), "{}", turn.text);
+        // В начале абзаца перед новой фразой — тоже строкой с подписью.
+        let turn = resolve_pool(
+            &mut s,
+            "Удар в узел.\n\n[[1d20+2 | спасбросок ТЕЛ: Вор]] Ноги подламываются.",
+            false,
+        );
+        assert!(turn.text.contains("\n\nспасбросок ТЕЛ: Вор — "), "{}", turn.text);
+        assert!(turn.text.ends_with("\n\nНоги подламываются."), "{}", turn.text);
         // Новая фраза за строкой с подписью — с нового абзаца.
         let turn = resolve_pool(&mut s, "Бьёт молотом. [[1d20+5 | Атлетика: Брокк]] Звон.", false);
         assert!(turn.text.contains("\n\nАтлетика: Брокк — "), "{}", turn.text);
