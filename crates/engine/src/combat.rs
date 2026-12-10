@@ -1124,6 +1124,45 @@ impl Session {
             .collect()
     }
 
+    /// Спутник пришёл туда, где идёт бой, — вступает в него; инициативу бросает движок, если
+    /// очередь уже есть (0.12.0, тест на Sonnet: мастер привёл отряд в проулок командами move
+    /// уже после `combat start`, и спутники остались вне боя).
+    pub(crate) fn join_combat_if_here(&mut self, id: &str) -> Option<String> {
+        let combat = self.combat.as_ref()?;
+        let c = self.party.iter().find(|c| c.id == id)?;
+        if c.kind != CharacterKind::Companion
+            || combat.fighters.iter().any(|f| f.party_id == c.id)
+            || !self.same_place(&c.location, &self.scene.location)
+        {
+            return None;
+        }
+        let fighter = Fighter {
+            name: c.name.clone(),
+            side: Side::Party,
+            source: "лист".into(),
+            ac: Some(c.armor_class),
+            hp_max: Some(c.hit_points.max),
+            party_id: c.id.clone(),
+            ..Fighter::default()
+        };
+        let name = fighter.name.clone();
+        let combat = self.combat.as_mut()?;
+        combat.fighters.push(fighter);
+        let line = format!("В бой вступает: {name}");
+        combat.push_log(line.clone());
+        let hero_rolled = self
+            .party
+            .iter()
+            .find(|c| c.kind == CharacterKind::Player)
+            .is_some_and(|c| self.initiative_of(&c.name).is_some());
+        let rolled = if hero_rolled { self.roll_missing_initiative() } else { Vec::new() };
+        Some(if rolled.is_empty() {
+            line
+        } else {
+            format!("{line}; инициатива (движок, d20): {}", rolled.join(", "))
+        })
+    }
+
     fn new_combat(&self, draft: bool) -> Combat {
         Combat {
             day: self.scene.day,
@@ -2074,6 +2113,29 @@ mod tests {
         assert!(!names.iter().any(|n| n.starts_with("Брокк")), "{names:?}");
         assert!(names.iter().any(|n| n.starts_with("Корвус")), "{names:?}");
         assert!(names.contains(&s.character(&hero).unwrap().name), "{names:?}");
+    }
+
+    #[test]
+    fn companion_arriving_mid_fight_joins_it() {
+        let mut s = session();
+        let ids: Vec<String> = s
+            .party
+            .iter()
+            .filter(|c| c.kind == CharacterKind::Companion)
+            .map(|c| c.id.clone())
+            .collect();
+        for id in &ids {
+            s.move_character(id, "Нойштадт").unwrap();
+        }
+        s.start_combat(vec![foe("Тролль", 15)], false, &[]).unwrap();
+        assert!(s.combat().unwrap().fighters.iter().all(|f| f.party_id != ids[0]));
+        let here = s.scene().location.clone();
+        s.move_character(&ids[0], &here).unwrap();
+        assert!(s.combat().unwrap().fighters.iter().any(|f| f.party_id == ids[0]));
+        // Второй раз — не дублируется.
+        s.move_character(&ids[0], &here).unwrap();
+        let n = s.combat().unwrap().fighters.iter().filter(|f| f.party_id == ids[0]).count();
+        assert_eq!(n, 1);
     }
 
     #[test]

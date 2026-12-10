@@ -1322,6 +1322,9 @@ impl Session {
             }
         }
         self.log(format!("{name} → {location}"));
+        if let Some(line) = self.join_combat_if_here(id) {
+            self.log(line);
+        }
         self.close_task_if_back(id);
         Ok(())
     }
