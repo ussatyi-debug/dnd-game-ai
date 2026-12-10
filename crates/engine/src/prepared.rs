@@ -370,7 +370,7 @@ impl Session {
                         let falls: Vec<&str> = targets
                             .iter()
                             .filter(|t| !t.downed && (nat == 20 || total >= i64::from(t.ac)))
-                            .filter(|t| t.hp.is_some_and(|hp| hp <= i64::from(dmg)))
+                            .filter(|t| t.hp.is_some_and(|hp| hp <= dmg))
                             .map(|t| t.name.as_str())
                             .collect();
                         if !falls.is_empty() {
