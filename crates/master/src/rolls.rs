@@ -1157,6 +1157,7 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
     let asks_player = asks_player_roll(text);
     let mut rest = text;
     let mut own_line = false;
+    session.clear_turn_outcomes();
     while let Some(start) = rest.find("[[") {
         let Some(len) = rest[start + 2..].find("]]") else { break };
         push_text(&mut out, std::mem::take(&mut own_line), &rest[..start]);
@@ -1198,6 +1199,7 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
                     out.push_str("\n\n");
                 }
                 out.push_str(&hit.text);
+                session.note_turn_outcome(&hit.text);
                 // Метка внутри фразы: точка за ней и «и» между двумя метками — не отдельные
                 // абзацы («урон 8\n\n.», «урон 6\n\nи\n\n…», 0.12.0, тест на Sonnet).
                 let mut tail = rest

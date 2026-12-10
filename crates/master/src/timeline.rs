@@ -332,9 +332,17 @@ pub fn apply_turn_check(session: &mut Session, reply: &str) -> TurnFix {
     // Переписанный ход с бросками и метками («[[Корвус: а1 → …]]») не берётся: его выражения
     // уже разыграны в первом варианте, а второй раз их не разбирает никто — игрок видел сырые
     // метки (0.12.0, тест на Sonnet). Остаётся первый вариант, команды проверки выполняются.
+    // Переписанный ход без строк исходов готовых атак тоже не берётся: игрок не видел бы, кто
+    // по кому попал (0.12.0, тест на Sonnet: удары Валерии и Корвуса по Хальку пропали из
+    // рассказа после проверки хода).
+    let keeps_outcomes = session
+        .turn_outcomes()
+        .iter()
+        .all(|line| line.lines().all(|l| l.trim().is_empty() || prose.contains(l.trim())));
     let rewrite = prose.chars().count() >= REWRITE_MIN_CHARS
         && !prose.trim_start().starts_with("((")
-        && !prose.contains("[[");
+        && !prose.contains("[[")
+        && keeps_outcomes;
     if rewrite && !now.is_empty() {
         session.set_scene_now(&now);
     }
@@ -453,5 +461,13 @@ mod tests {
         // С бросками и метками — не берётся.
         let rolled = format!("{} [[Корвус: а1 → Вор]] Удар.", "Ночь над собором. ".repeat(12));
         assert!(apply_turn_check(&mut s, &rolled).text.is_none());
+        // Без строки исхода готовой атаки этого хода — не берётся.
+        s.note_turn_outcome("Корвус «Немой» → Вор — 22 (попадание), урон 9");
+        assert!(apply_turn_check(&mut s, &rewrite).text.is_none());
+        let kept = format!(
+            "{}\n\nКорвус «Немой» → Вор — 22 (попадание), урон 9\n\nСЕЙЧАС: Двор, утро.",
+            "Утро только разгорается над Вейденбургом. ".repeat(8)
+        );
+        assert!(apply_turn_check(&mut s, &kept).text.is_some());
     }
 }

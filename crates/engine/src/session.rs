@@ -457,6 +457,8 @@ pub struct Session {
     /// Рассказ хода до команд: спутник, который по рассказу «остаётся» или «стережёт», со
     /// сценой не уходит (0.12.0).
     pub(crate) turn_story: String,
+    /// Строки исходов готовых атак этого хода: переписанный проверкой ход без них не берётся.
+    pub(crate) turn_outcomes: Vec<String>,
     /// Команды, которые мастер написал в рассказе двухшагового хода (0.11.2): лечение, которое
     /// второй шаг потерял, движок выполняет сам. В сохранение не идёт.
     pub(crate) turn_written: String,
@@ -657,6 +659,7 @@ impl Session {
             turn_attacks: Vec::new(),
             turn_narration: String::new(),
             turn_story: String::new(),
+            turn_outcomes: Vec::new(),
             turn_written: String::new(),
             hero_last_attack: None,
             hero_series: None,

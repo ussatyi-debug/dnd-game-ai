@@ -1565,6 +1565,21 @@ impl Session {
         out
     }
 
+    /// Строки исходов готовых атак хода — для проверки переписанного хода (0.12.0).
+    pub fn note_turn_outcome(&mut self, line: &str) {
+        self.turn_outcomes.push(line.trim().to_string());
+    }
+
+    /// Начало разбора ответа мастера: прежние строки исходов больше не нужны.
+    pub fn clear_turn_outcomes(&mut self) {
+        self.turn_outcomes.clear();
+    }
+
+    /// Строки исходов готовых атак этого хода.
+    pub fn turn_outcomes(&self) -> &[String] {
+        &self.turn_outcomes
+    }
+
     /// Рассказ хода до команд — кто из спутников по рассказу остаётся на месте.
     pub fn note_turn_story(&mut self, text: &str) {
         self.turn_story = text.to_string();
