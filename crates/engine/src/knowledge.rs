@@ -1565,6 +1565,11 @@ impl Session {
         out
     }
 
+    /// Рассказ хода до команд — кто из спутников по рассказу остаётся на месте.
+    pub fn note_turn_story(&mut self, text: &str) {
+        self.turn_story = text.to_string();
+    }
+
     /// Рассказ хода: запомнить встреченных NPC без карточки игрока, чтобы напомнить мастеру.
     pub fn note_met_in_narration(&mut self, text: &str) {
         // Рассказ хода — для объявления броска по словам на втором шаге (0.11.2).

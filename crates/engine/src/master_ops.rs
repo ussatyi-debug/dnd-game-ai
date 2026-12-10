@@ -236,6 +236,7 @@ impl Session {
         self.master_turn += 1;
         self.city = self.scene_city();
         self.turn_narration.clear();
+        self.turn_story.clear();
         self.turn_written.clear();
         self.turn_start = None;
         // Вне игры (исправление места по просьбе игрока) сводку не трогаем: мир стоит.
@@ -1211,6 +1212,7 @@ impl Session {
                         c.id != player_id && c.kind == crate::character::CharacterKind::Companion
                     })
                     .filter(|c| !self.tasks.iter().any(|t| t.character == c.id))
+                    .filter(|c| !stays_in_story(&self.turn_story, &c.name))
                     .filter(|c| {
                         self.same_place(&c.location, &place_before)
                             || self.same_place(&c.location, &location)
@@ -1710,6 +1712,43 @@ pub(crate) fn death_line(p: &crate::profile::Profile) -> String {
     format!("успехи {}, провалы {}", p.death_successes, p.death_failures)
 }
 
+/// Рассказ хода оставляет спутника на месте: фраза с его именем и «остаётся», «стережёт»,
+/// «сторожит», «караулит», «охраняет» (0.12.0, тест на Sonnet: «Валерия остаётся с графиней» —
+/// поручения мастер не прислал, и Валерия ушла со сценой в бой у архива).
+pub(crate) fn stays_in_story(story: &str, name: &str) -> bool {
+    const STAY: [&str; 6] = ["оста", "стереж", "сторож", "карау", "охраня", "при пленн"];
+    let fold = |s: &str| s.to_lowercase().replace('ё', "е");
+    let first = name
+        .split_whitespace()
+        .find(|w| {
+            w.chars().count() >= 4 && !matches!(fold(w).as_str(), "сестра" | "брат" | "сэр" | "сир")
+        })
+        .unwrap_or(name);
+    let stem: String = fold(first).chars().take(4).collect();
+    if stem.chars().count() < 4 {
+        return false;
+    }
+    // Фразы и их части через запятую; короткая часть из одного-двух слов — начало перечня
+    // («Корвус, Брокк и Валерия остаются») — идёт вместе со следующей.
+    let story = fold(story);
+    let mut clauses: Vec<String> = Vec::new();
+    let mut carry = String::new();
+    for part in story.split(['.', '!', '?', '\n', ',', ';']) {
+        let joined = format!("{carry} {part}");
+        if part.split_whitespace().count() <= 2 && !part.trim().is_empty() {
+            carry = joined;
+        } else {
+            clauses.push(joined);
+            carry.clear();
+        }
+    }
+    clauses.push(carry);
+    clauses.iter().any(|s| {
+        s.split(|c: char| !c.is_alphabetic()).any(|w| w.starts_with(&stem))
+            && STAY.iter().any(|k| s.contains(k))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2046,6 +2085,34 @@ mod tests {
         for id in &ids[1..] {
             assert_eq!(s.character(id).unwrap().location, here, "{id} идёт с отрядом");
         }
+        // По рассказу хода спутник остаётся — со сценой не уходит.
+        let stay = s.character(&ids[1]).unwrap().name.clone();
+        let short = stay.split_whitespace().find(|w| w.chars().count() >= 4).unwrap().to_string();
+        s.note_turn_story(&format!("{short} остаётся с пленными. Вы уходите к архиву."));
+        s.change_scene(SceneChange {
+            location: Some("Нойштадт, архив".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(s.character(&ids[1]).unwrap().location, here, "{stay} остался");
+        assert_eq!(s.character(&ids[2]).unwrap().location, "Нойштадт, архив");
+        assert!(!super::stays_in_story("Корвус идёт первым, Гюнтер остаётся.", "Корвус «Немой»"));
+        assert!(super::stays_in_story(
+            "Корвус, Брокк и Валерия остаются в трюме.",
+            "Корвус «Немой»"
+        ));
+        assert!(super::stays_in_story(
+            "Валерия остаётся с графиней и лодочником.",
+            "Сестра Валерия «Пепельная Дева»"
+        ));
+        assert!(super::stays_in_story(
+            "Корвус, Брокк и Валерия остаются в трюме.",
+            "Корвус «Немой»"
+        ));
+        assert!(super::stays_in_story(
+            "Валерия остаётся с графиней и лодочником.",
+            "Сестра Валерия «Пепельная Дева»"
+        ));
     }
 
     #[test]

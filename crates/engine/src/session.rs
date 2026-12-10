@@ -454,6 +454,9 @@ pub struct Session {
     /// Рассказ мастера текущего хода (двухшаговый ход: второй шаг присылает только команды, а
     /// бросок, названный словами, движок ищет в рассказе — 0.11.2).
     pub(crate) turn_narration: String,
+    /// Рассказ хода до команд: спутник, который по рассказу «остаётся» или «стережёт», со
+    /// сценой не уходит (0.12.0).
+    pub(crate) turn_story: String,
     /// Команды, которые мастер написал в рассказе двухшагового хода (0.11.2): лечение, которое
     /// второй шаг потерял, движок выполняет сам. В сохранение не идёт.
     pub(crate) turn_written: String,
@@ -653,6 +656,7 @@ impl Session {
             hero_roll_applied: None,
             turn_attacks: Vec::new(),
             turn_narration: String::new(),
+            turn_story: String::new(),
             turn_written: String::new(),
             hero_last_attack: None,
             hero_series: None,

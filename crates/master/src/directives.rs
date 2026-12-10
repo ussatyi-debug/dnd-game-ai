@@ -1284,6 +1284,7 @@ pub fn apply_directives(session: &mut Session, reply: &str) -> MasterTurn {
         session.set_scene_now(&now);
     }
     let blocks = pool_heals(session, &text, blocks);
+    session.note_turn_story(&text);
     let mut actions = run_blocks(session, &blocks, false);
     // Второй шаг двухшагового хода потерял важное из рассказа (0.11.2, Haiku: «Сохранение
     // жизни» +13 заменено уроном; начало боя не пришло — инициатива ушла в пустоту) — движок
