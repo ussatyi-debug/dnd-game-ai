@@ -809,6 +809,15 @@ impl Session {
             acted.push((f.name.clone(), place));
         }
         let n = acted.len();
+        // Боец выше героя ходит раньше бойца ниже героя — это его второй ход подряд (конец
+        // прошлого хода и начало этого), а нижние пропущены (0.12.0, тест на Sonnet: ветеран бил
+        // в конце хода и снова сразу после спасброска героя, раньше Брокка). Переспрос и при двух
+        // бойцах.
+        let wrap = (0..n).any(|i| (i + 1..n).any(|j| acted[i].1 .0 == 1 && acted[j].1 .0 == 0));
+        if wrap {
+            acted.sort_by_key(|(_, place)| *place);
+            return Some(acted.into_iter().map(|(name, _)| name).collect());
+        }
         if n < 3 {
             return None;
         }
@@ -1210,6 +1219,10 @@ mod tests {
         // По кругу от героя: Тролль 2 (9), Корвус (4), Тролль (18).
         let right = "[[Тролль 2: а1 → Никис]] [[Корвус: а1 → Тролль 2]] [[Тролль: а1 → Корвус]]";
         assert_eq!(s.order_mismatch(right), None);
+        // Боец выше героя раньше бойца ниже — второй ход подряд: переспрос и при двух бойцах.
+        let twice = "[[Тролль: а1 → Корвус]] [[Тролль 2: а1 → Никис]]";
+        assert_eq!(s.order_mismatch(twice), Some(vec!["Тролль 2".to_string(), "Тролль".into()]));
+        assert_eq!(s.order_mismatch("[[Тролль 2: а1 → Никис]] [[Тролль: а1 → Корвус]]"), None);
         let wrong = "[[Тролль: а1 → Корвус]] [[Корвус: а1 → Тролль 2]] [[Тролль 2: а1 → Никис]]";
         let order = s.order_mismatch(wrong).unwrap();
         assert_eq!(order, vec!["Тролль 2".to_string(), corvus.clone(), "Тролль".into()]);
