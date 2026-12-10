@@ -740,8 +740,10 @@ impl Session {
                 continue;
             }
             let Some(v) = init(&f.name) else { continue };
-            // По кругу от героя: ниже героя — в этом раунде, выше — в следующем.
-            let place = (u8::from(v >= hero_init), -v);
+            // По кругу от героя: ниже героя — в этом раунде, выше — в следующем. Равная с героем
+            // инициатива — после героя, как и в первом раунде (silent_after: «выше» — строго
+            // больше; 0.12.0, вживую: Страж двора 1 с 11 при герое 11 — ложный переспрос).
+            let place = (u8::from(v > hero_init), -v);
             acted.push((f.name.clone(), place));
         }
         let n = acted.len();
@@ -1089,6 +1091,14 @@ mod tests {
         let wrong = "[[Тролль: а1 → Корвус]] [[Корвус: а1 → Тролль 2]] [[Тролль 2: а1 → Никис]]";
         let order = s.order_mismatch(wrong).unwrap();
         assert_eq!(order, vec!["Тролль 2".to_string(), corvus.clone(), "Тролль".into()]);
+        // Равная с героем инициатива — сразу после героя.
+        let set = |s: &mut Session, v: i64| {
+            s.initiative.iter_mut().filter(|(n, _)| n == "Тролль 2").for_each(|e| e.1 = v);
+        };
+        set(&mut s, 15);
+        let tie = "[[Тролль 2: а1 → Никис]] [[Корвус: а1 → Тролль 2]] [[Тролль: а1 → Корвус]]";
+        assert_eq!(s.order_mismatch(tie), None);
+        set(&mut s, 9);
         // Одна пара не на месте — не переспрашиваем.
         let swap = "[[Корвус: а1 → Тролль 2]] [[Тролль 2: а1 → Никис]] [[Тролль: а1 → Корвус]]";
         assert_eq!(s.order_mismatch(swap), None);
