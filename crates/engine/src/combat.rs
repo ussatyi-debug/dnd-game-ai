@@ -2453,7 +2453,11 @@ mod tests {
         // Бросает движок, пока не стабилен или не мёртв.
         let mut rolls = 0;
         while !s.character(&mate).unwrap().is_dead() && !s.character(&mate).unwrap().is_stable() {
+            // Раунд прошёл (ход мастера, где действовал не только герой).
+            s.death_save_due = true;
             let lines = s.companion_death_saves();
+            // Вторая заявка героя в том же раунде — без нового спасброска.
+            assert!(s.companion_death_saves().is_empty());
             if in_combat(&s).is_none() {
                 assert!(lines.is_empty());
                 return;
@@ -2467,6 +2471,7 @@ mod tests {
             }
         }
         // Стабилен или мёртв — больше не бросает.
+        s.death_save_due = true;
         assert!(s.companion_death_saves().is_empty());
         if s.character(&mate).unwrap().is_dead() {
             assert_eq!(in_combat(&s), Some(FighterStatus::Dead));

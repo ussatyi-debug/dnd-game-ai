@@ -446,6 +446,8 @@ pub struct Session {
     /// В этом ходу мастера в бою действовал кто-то кроме героя — прошёл раунд для срока
     /// «Возрождения» (0.11.3). В сохранение не идёт.
     pub(crate) turn_others_acted: bool,
+    /// Прошёл раунд боя: спутники на 0 хитов бросят спасбросок от смерти в начале хода.
+    pub(crate) death_save_due: bool,
     /// Готовые атаки бойцов этого хода мастера (пак 0.12.0, H2). В сохранение не идут.
     pub(crate) prepared: Option<crate::prepared::Prepared>,
     /// Начало последнего длительного отдыха в минутах игры (день × сутки + время), 0.11.2.
@@ -633,6 +635,7 @@ impl Session {
             hero_last_attack: None,
             hero_series: None,
             turn_others_acted: false,
+            death_save_due: true,
             prepared: None,
             last_long_rest: None,
             pool_damage: Vec::new(),

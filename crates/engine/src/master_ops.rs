@@ -510,7 +510,10 @@ impl Session {
     /// Спасброски от смерти спутников на 0 хитов в бою бросает движок (решение владельца
     /// 09.12.2026): по одному в начале хода мастера. Строки — мастеру и в чат.
     pub fn companion_death_saves(&mut self) -> Vec<String> {
-        if self.combat.is_none() {
+        // Один спасбросок за раунд (0.12.0, тест: Корвус набрал два успеха за один ход героя —
+        // заявка атаки и бросок атаки — два запроса, два спасброска).
+        let due = std::mem::take(&mut self.death_save_due);
+        if self.combat.is_none() || !due {
             return Vec::new();
         }
         let in_fight: Vec<String> = self
@@ -1440,6 +1443,9 @@ impl Session {
     fn age_deaths(&mut self) {
         let round = self.combat.is_none() || self.turn_others_acted;
         self.turn_others_acted = false;
+        // Раунд прошёл — в начале следующего хода спутники на 0 хитов бросают спасбросок от
+        // смерти (один раз за раунд, а не на каждую заявку героя).
+        self.death_save_due = round;
         let now = (self.scene.day, self.scene.time.as_deref().and_then(crate::clock::minutes));
         let now = (now.0, now.1.and_then(|m| u32::try_from(m).ok()));
         for c in &mut self.party {
