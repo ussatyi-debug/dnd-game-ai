@@ -1170,6 +1170,7 @@ impl Session {
                     source.clone().unwrap_or_default()
                 ),
                 (true, false) => "попадание".to_string(),
+                _ if die == 1 => "промах, натуральная 1".to_string(),
                 _ => "промах".to_string(),
             };
             let text = format!(
@@ -2148,9 +2149,11 @@ fn no_combat() -> EngineError {
     )
 }
 
-/// Пометка крита для строки чата: «, крит на 19: Великий Окуляр», «, натуральная 20 — крит».
+/// Пометка крита для строки чата: «, крит на 19: Великий Окуляр», «, натуральная 20 — крит»;
+/// у промаха на единице — «, натуральная 1».
 fn crit_mark(die: i32, crit: bool, source: Option<&str>) -> String {
     match (crit, die, source) {
+        (false, 1, _) => ", натуральная 1".into(),
         (false, ..) => String::new(),
         (true, 20, _) => ", натуральная 20 — крит".into(),
         (true, n, Some(src)) if !src.is_empty() => format!(", крит на {n}: {src}"),
