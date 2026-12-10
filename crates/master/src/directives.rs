@@ -1332,22 +1332,58 @@ pub fn apply_directives(session: &mut Session, reply: &str) -> MasterTurn {
 /// ((…)) не трогаются: там о движке говорить можно.
 fn drop_service_sentences(text: &str) -> String {
     const WORDS: [&str; 6] = ["движок", "движка", "движку", "движком", "движке", "модификатор"];
+    // Итог броска героя пересказом (тест на Sonnet: «Двадцать один.», «Итог в двадцать четыре и
+    // тёмный плащ делают своё дело…») — строку итога уже показал движок.
+    const NUMBERS: [&str; 21] = [
+        "один",
+        "два",
+        "три",
+        "четыр",
+        "пят",
+        "шест",
+        "сем",
+        "восем",
+        "девят",
+        "десят",
+        "одиннадц",
+        "двенадц",
+        "тринадц",
+        "четырнадц",
+        "пятнадц",
+        "шестнадц",
+        "семнадц",
+        "восемнадц",
+        "девятнадц",
+        "двадцат",
+        "тридцат",
+    ];
     let service = |s: &str| {
         let low = s.to_lowercase();
-        low.split(|c: char| !c.is_alphabetic()).any(|w| WORDS.iter().any(|k| w.starts_with(k)))
+        let words: Vec<&str> = low
+            .split(|c: char| !c.is_alphabetic() && !c.is_ascii_digit())
+            .filter(|w| !w.is_empty())
+            .collect();
+        let number = |w: &str| {
+            w.chars().all(|c| c.is_ascii_digit()) || NUMBERS.iter().any(|n| w.starts_with(n))
+        };
+        let bare_total = !words.is_empty() && words.len() <= 3 && words.iter().all(|w| number(w));
+        let told_total = words.first().is_some_and(|w| *w == "итог" || *w == "итого")
+            && words.iter().skip(1).take(3).any(|w| number(w));
+        bare_total || told_total || words.iter().any(|w| WORDS.iter().any(|k| w.starts_with(k)))
     };
     let mut aside = false;
     let mut out: Vec<String> = Vec::new();
     for line in text.lines() {
         let t = line.trim();
         let opens = t.starts_with("((");
-        let skip = aside || opens || t.contains("[[") || t.starts_with("[ДВИЖОК");
+        let skip =
+            aside || opens || t.contains("[[") || t.starts_with("[ДВИЖОК") || t.starts_with('>');
         if opens && !t.ends_with("))") {
             aside = true;
         } else if aside && t.ends_with("))") {
             aside = false;
         }
-        if skip || !service(t) {
+        if skip || !sentences(t).into_iter().any(service) {
             out.push(line.to_string());
             continue;
         }
@@ -2038,6 +2074,16 @@ mod tests {
         assert_eq!(
             drop_service_sentences("Урон движок спишет сам.\n\nСтраж падает."),
             "Страж падает."
+        );
+        assert_eq!(
+            drop_service_sentences(
+                "Двадцать один. Вы идёте шаг в шаг.\n\nИтог в двадцать четыре и плащ делают своё дело. Тихо."
+            ),
+            "Вы идёте шаг в шаг.\n\nТихо."
+        );
+        assert_eq!(
+            drop_service_sentences("Семь стражей у ворот. Итог дня — пленник."),
+            "Семь стражей у ворот. Итог дня — пленник."
         );
         assert_eq!(
             clean_reply("Бросьте лечение.\n\nENGINE\n\nНикис ждёт."),
