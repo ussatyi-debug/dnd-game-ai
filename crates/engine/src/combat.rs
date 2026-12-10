@@ -491,6 +491,28 @@ fn fold(text: &str) -> String {
     text.trim().to_lowercase().replace('ё', "е")
 }
 
+/// Итог проверки героя для чата: «Ловкость рук: Сэр Никис Стрэндж — 11 (4 + 7)», с режимом
+/// броска; итог, названный игроком, — без разбивки. КС не раскрывается.
+fn check_shown(roll: &crate::session::PlayerRoll, hero: &str) -> String {
+    let total = roll.total();
+    let label = roll.label.trim();
+    let mut label: String = label.chars().take(1).flat_map(char::to_uppercase).collect();
+    label.push_str(&roll.label.trim().chars().skip(1).collect::<String>());
+    let parts = match roll.natural() {
+        Some(n) if roll.modifier > 0 => format!(" ({n} + {})", roll.modifier),
+        Some(n) if roll.modifier < 0 => format!(" ({n} − {})", -roll.modifier),
+        _ => String::new(),
+    };
+    let nat = match roll.natural() {
+        Some(20) => ", натуральная 20",
+        Some(1) => ", натуральная 1",
+        _ => "",
+    };
+    let mode =
+        if roll.mode.trim().is_empty() { String::new() } else { format!(", {}", roll.mode.trim()) };
+    format!("{label}: {hero} — {total}{parts}{mode}{nat}")
+}
+
 /// «08:30» → минуты.
 use crate::clock::minutes;
 
@@ -762,6 +784,11 @@ impl Session {
         } else {
             None
         };
+        // Проверка, спасбросок, инициатива — итог строкой в чат игроку (решение владельца
+        // 10.12.2026: игрок видел «d20: 4», а итог с модификатором — только если мастер скажет).
+        if shown.is_none() && roll.d20 && roll.each.is_empty() {
+            shown = Some(check_shown(&roll, &hero));
+        }
         self.hero_roll_applied = Some(crate::session::HeroRollApplied {
             turn: self.master_turn,
             key,
@@ -2893,6 +2920,22 @@ mod tests {
         assert!(note.contains("не записан"), "{note}");
         let c = s.combat().unwrap();
         assert_eq!(c.fighters[c.find("Арбалетчик").unwrap()].damage, 0);
+    }
+
+    #[test]
+    fn hero_check_total_is_shown_to_the_player() {
+        let mut s = session();
+        let hero = hero_name(&s);
+        hero_roll(&mut s, "Ловкость рук", true, 4, 7);
+        s.apply_hero_roll();
+        assert_eq!(s.hero_roll_shown().unwrap(), format!("Ловкость рук: {hero} — 11 (4 + 7)"));
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        hero_roll(&mut s, "спасбросок ЛОВ", true, 20, -1);
+        s.apply_hero_roll();
+        assert_eq!(
+            s.hero_roll_shown().unwrap(),
+            format!("Спасбросок ЛОВ: {hero} — 19 (20 − 1), натуральная 20")
+        );
     }
 
     #[test]
