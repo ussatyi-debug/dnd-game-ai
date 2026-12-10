@@ -1370,7 +1370,14 @@ fn drop_service_sentences(text: &str) -> String {
         let bare_total = !words.is_empty() && words.len() <= 3 && words.iter().all(|w| number(w));
         let told_total = words.first().is_some_and(|w| *w == "итог" || *w == "итого")
             && words.iter().skip(1).take(3).any(|w| number(w));
-        bare_total || told_total || words.iter().any(|w| WORDS.iter().any(|k| w.starts_with(k)))
+        // «Отмечаю это.», «Записываю.» — пометка мастера о командах (0.12.0, тест на Sonnet).
+        let note = !s.trim_start().starts_with('—')
+            && words.first().is_some_and(|w| ["отмечаю", "записываю", "фиксирую"].contains(w))
+            && words.len() <= 3;
+        bare_total
+            || told_total
+            || note
+            || words.iter().any(|w| WORDS.iter().any(|k| w.starts_with(k)))
     };
     let mut aside = false;
     let mut out: Vec<String> = Vec::new();
@@ -2102,6 +2109,11 @@ mod tests {
             "Дверь заперта.\n\nЧто вы делаете?"
         );
         assert_eq!(drop_service_sentences("— Я… да."), "— Я… да.");
+        assert_eq!(
+            drop_service_sentences("Лодочник лежит без сознания. Отмечаю это. Ваш ход."),
+            "Лодочник лежит без сознания. Ваш ход."
+        );
+        assert_eq!(drop_service_sentences("— Записываю, господин."), "— Записываю, господин.");
         assert_eq!(
             clean_reply("Бросьте лечение.\n\nENGINE\n\nНикис ждёт."),
             "Бросьте лечение.\n\n\nНикис ждёт."
