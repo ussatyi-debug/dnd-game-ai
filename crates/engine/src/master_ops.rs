@@ -71,6 +71,12 @@ pub(crate) struct UndoPoint {
     /// Бросок, объявленный игроку к началу хода: отмена возвращает его (0.12.0, тест: повтор хода
     /// терял «d20: 5» атаки героя — объявление снималось первым запросом).
     expected: Option<crate::session::ExpectedRoll>,
+    /// Номер отменяемого хода мастера: отмена возвращает счёт ходов, и повтор идёт тем же ходом
+    /// (готовые атаки, серия лучей героя прошлого хода — 0.12.0, тест: урон двух лучей при повторе
+    /// посчитан с модификатором один раз).
+    turn: u64,
+    /// Спасбросок от смерти спутников был положен в начале хода: отмена возвращает и его.
+    death_save_due: bool,
 }
 
 /// Что можно отменить.
@@ -166,6 +172,7 @@ impl Session {
     pub fn mark_turn_start(&mut self) {
         self.turn_start = Some(self.checkpoint());
         self.turn_start_expected = self.expected_roll.clone();
+        self.turn_start_due = self.death_save_due;
     }
 
     /// Точка отмены хода: начало хода, если оно отмечено, иначе — текущее состояние.
@@ -174,6 +181,7 @@ impl Session {
             Some(start) => start,
             None => {
                 self.turn_start_expected = self.expected_roll.clone();
+                self.turn_start_due = self.death_save_due;
                 self.checkpoint()
             }
         }
@@ -241,6 +249,8 @@ impl Session {
                     after,
                     actions,
                     expected: self.turn_start_expected.clone(),
+                    turn,
+                    death_save_due: self.turn_start_due,
                 })
             });
             return;
@@ -292,6 +302,8 @@ impl Session {
                 after,
                 actions,
                 expected: self.turn_start_expected.clone(),
+                turn,
+                death_save_due: self.turn_start_due,
             })
         });
     }
@@ -315,6 +327,8 @@ impl Session {
                         after,
                         actions,
                         expected: self.turn_start_expected.clone(),
+                        turn: self.master_turn.saturating_sub(1),
+                        death_save_due: self.turn_start_due,
                     }));
                 }
             }
@@ -340,11 +354,23 @@ impl Session {
         let actions = point.actions;
         self.restore(point.before);
         self.expected_roll = point.expected;
+        // Повтор — тем же ходом: счёт ходов назад, следы отменённого хода снимаются.
+        let turn = point.turn;
+        self.master_turn = turn;
+        self.death_save_due = point.death_save_due;
+        self.hero_roll_applied = None;
+        if self.rest_xp.is_some_and(|(t, _)| t == turn) {
+            self.rest_xp = None;
+        }
+        if self.scene_jump_turn == Some(turn) {
+            self.scene_jump_turn = None;
+        }
+        if self.now_turn == Some(turn) {
+            self.now_turn = None;
+        }
         // Готовые атаки отменённого хода остаются на повтор (переспрос, «Повторить ход»): те же
         // броски, метки снова свободны (0.12.0, тест: при повторе бандиты бросали заново).
-        let turn = self.master_turn;
-        if let Some(p) = self.prepared.as_mut().filter(|p| p.turn + 1 == turn) {
-            p.turn = turn;
+        if let Some(p) = self.prepared.as_mut().filter(|p| p.turn == turn) {
             for f in &mut p.fighters {
                 f.waited = false;
                 for slot in &mut f.slots {
@@ -1828,9 +1854,11 @@ mod tests {
         s.change_hp("pc.nikis", HpChange::Damage(3)).unwrap();
         s.commit_master_turn(before, vec!["урон 3".into()]);
         assert!(s.expected_roll().is_none());
-        // Повтор хода (переспрос мастера) — бросок героя снова объявлен.
+        // Повтор хода (переспрос мастера) — бросок героя снова объявлен, ход — тот же.
+        let turn = s.master_turn;
         s.undo_master_turn().unwrap();
         assert_eq!(s.expected_roll(), Some(&roll));
+        assert_eq!(s.master_turn + 1, turn);
     }
 
     #[test]
