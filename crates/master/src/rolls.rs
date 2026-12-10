@@ -1191,6 +1191,10 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
             Some(Err(reason)) => {
                 session.log(format!("Отказ (готовая атака): {reason}"));
                 refused.push(reason);
+                // Метка ушла — без двойного пробела на её месте («под рёбра.  Второй удар»).
+                if out.ends_with([' ', '\t']) {
+                    rest = rest.trim_start_matches([' ', '\t']);
+                }
                 continue;
             }
             None => {}
