@@ -1623,8 +1623,25 @@ impl Session {
     }
 
     pub fn downed_lines(&self) -> Vec<String> {
+        // В бою — счёт спасбросков и напоминание о лечении (0.12.0, тест на Sonnet: Никис три
+        // хода лежал под болтами убийцы, а паладин с Наложением рук 50/50 рубил охранника).
         if self.combat.is_some() {
-            return Vec::new();
+            return self
+                .party
+                .iter()
+                .filter(|c| {
+                    c.hit_points.current == 0
+                        && !c.is_dead()
+                        && !c.is_stable()
+                        && c.kind != crate::character::CharacterKind::Familiar
+                })
+                .map(|c| {
+                    format!(
+                        "{} на 0 хитов в бою: спасброски от смерти — успехов {}, провалов {} из 3; удар по лежащему — провал. Поднять — любым лечением: спутник с лечением может сделать это в свой ход",
+                        c.name, c.profile.death_successes, c.profile.death_failures
+                    )
+                })
+                .collect();
         }
         self.party
             .iter()

@@ -2737,7 +2737,8 @@ mod tests {
         let line = s.downed_lines().join("\n");
         assert!(line.contains("на 0 хитов") && line.contains("не стабилизирован"), "{line}");
         s.start_combat(vec![foe("Тролль", 94)], false, &[]).unwrap();
-        assert!(s.downed_lines().is_empty());
+        let line = s.downed_lines().join("\n");
+        assert!(line.contains("на 0 хитов в бою") && line.contains("провалов 0 из 3"), "{line}");
     }
 
     #[test]
