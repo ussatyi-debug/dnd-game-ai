@@ -655,7 +655,9 @@ fn scene_now_lines(session: &Session) -> Vec<String> {
     let city_note = match (&city, &own) {
         (Some(c), _) if mentioned(&scene.location, c) => String::new(),
         (Some(c), Some(_)) => format!(", {c}"),
-        (Some(c), None) => format!(" (город — {c}, по прошлой сцене)"),
+        (Some(c), None) => {
+            format!(" (прошлая сцена была в городе {c}; если герой не уезжал — он там же)")
+        }
         _ => String::new(),
     };
     let mut out = vec![format!(
@@ -1626,7 +1628,12 @@ mod tests {
         go(&mut s, "Вейденбург, Канатный ряд");
         go(&mut s, "Старая обитель у Соляных ворот");
         let line = &scene_now_lines(&s)[0];
-        assert!(line.ends_with("(город — Вейденбург, по прошлой сцене)"), "{line}");
+        assert!(
+            line.ends_with(
+                "(прошлая сцена была в городе Вейденбург; если герой не уезжал — он там же)"
+            ),
+            "{line}"
+        );
     }
 
     #[test]
