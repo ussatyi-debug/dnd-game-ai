@@ -313,6 +313,23 @@ fn pick_d20(numbers: &[i32], mode: Mode, lucky: bool) -> Option<(i32, String)> {
 }
 
 /// Кубы выражения: всего кубов и наибольшая грань.
+/// Кубы `dice` содержат все кубы `sheet` и ещё хотя бы один: «1d4+4d6» над «1d4».
+fn covers(dice: &str, sheet: &str) -> bool {
+    let counts = |d: &str| -> Option<std::collections::BTreeMap<u32, u32>> {
+        let expr = DiceExpr::parse(d).ok()?;
+        let mut map = std::collections::BTreeMap::new();
+        for term in expr.terms() {
+            if let Term::Dice { count, sides, negative: false } = term {
+                *map.entry(*sides).or_insert(0) += *count;
+            }
+        }
+        Some(map)
+    };
+    let (Some(have), Some(need)) = (counts(dice), counts(sheet)) else { return false };
+    let more = have.values().sum::<u32>() > need.values().sum::<u32>();
+    more && need.iter().all(|(s, n)| have.get(s).is_some_and(|h| h >= n))
+}
+
 fn dice_size(dice: &str) -> Option<(i32, i32)> {
     let expr = DiceExpr::parse(dice).ok()?;
     let (mut count, mut sides) = (0i32, 0i32);
@@ -999,11 +1016,17 @@ pub fn expect_roll(session: &mut Session, cmd: &Value) -> Result<String, String>
             Some((if n.is_empty() { 1 } else { n.parse().ok()? }, s.parse().ok()?))
         };
         // Удвоенные кубы — только после натуральной 20 героя (0.11.2: Haiku счёл итог 20 критом).
-        let crit = matches!(
+        let doubled = matches!(
             (parts(&dice), parts(&sheet.dice)),
             (Some((n, s)), Some((m, t))) if s == t && n == 2 * m
-        ) && !session.hero_attack_not_crit();
-        if !crit {
+        );
+        let crit = doubled && !session.hero_attack_not_crit();
+        // Кубы листа и сверх них — скрытая атака, кара, «Метка охотника», силовые кости оружия
+        // (0.12.0, тест на Sonnet: удар «Лунным Жалом» из тени свёлся к 1d4 «по листу»).
+        let extra = !doubled && covers(&dice, &sheet.dice);
+        if extra {
+            dice_note = format!(" (кубы листа {} и сверх них)", sheet.dice);
+        } else if !crit {
             dice_note = format!(" (кубы по листу: {}, не {dice})", sheet.dice);
             dice = sheet.dice.clone();
         }
@@ -1477,6 +1500,13 @@ mod tests {
         let fist = expect_roll(&mut s, &json!({"cmd":"expect_roll","what":"атака: удар кулаком"}))
             .unwrap();
         assert!(fist.contains("Безоружный удар"), "{fist}");
+        // Кубы сверх листа (скрытая атака) принимаются, чужие кубы — нет.
+        let sneak = json!({"cmd":"expect_roll","what":"урон: кинжал","dice":"1d4+4d6"});
+        let line = expect_roll(&mut s, &sneak).unwrap();
+        assert!(line.contains("(1d4+4d6") && line.contains("сверх"), "{line}");
+        let wrong = json!({"cmd":"expect_roll","what":"урон: кинжал","dice":"3d6"});
+        assert!(expect_roll(&mut s, &wrong).unwrap().contains("кубы по листу: 1d4"));
+        assert!(covers("1d4+2d6", "1d4") && !covers("2d6", "1d4") && !covers("1d4", "1d4"));
     }
 
     #[test]
