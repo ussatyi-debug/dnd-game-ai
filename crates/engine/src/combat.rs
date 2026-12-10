@@ -603,10 +603,17 @@ impl Session {
                 self.hero_target(&hero, named.as_deref().unwrap_or(""), label.starts_with("урон"));
             let line = format!("{hero} — {}: {total}", roll.label);
             if label.starts_with("атак") {
+                let split = named
+                    .as_deref()
+                    .and_then(|n| self.split_targets(n))
+                    .filter(|t| t.len() == roll.each.len());
                 target.as_ref().and_then(|t| {
-                    // Несколько атак одним броском (лучи, мультиатака) — каждая по отдельности.
+                    // Несколько атак одним броском (лучи, мультиатака) — каждая по отдельности;
+                    // цели через запятую — по одной на бросок.
                     if roll.d20 && roll.each.len() > 1 && !roll.given_total {
-                        let (text, line) = self.hero_attack_series(&hero_id, &hero, t, &roll)?;
+                        let targets = split.clone().unwrap_or_else(|| vec![t.clone()]);
+                        let (text, line) =
+                            self.hero_attack_series(&hero_id, &hero, &targets, &roll)?;
                         shown = Some(line);
                         return Some(text);
                     }
@@ -665,7 +672,36 @@ impl Session {
                 let missed =
                     target.as_deref().and_then(|t| self.attacks_missed_since(t, &hero, since));
                 let area = self.area_save_targets(named.as_deref().unwrap_or(""), &hero_id);
-                match target {
+                // Серия по разным целям: урон каждого попадания — своей цели.
+                let split: Option<Vec<String>> = self
+                    .hero_series_of(&roll.label)
+                    .map(|hits| hits.iter().map(|(_, t)| t.clone()).collect::<Vec<_>>())
+                    .filter(|t: &Vec<String>| {
+                        t.len() == roll.each.len() && t.iter().any(|x| x != &t[0])
+                    });
+                if let Some(targets) = split {
+                    let mut parts = Vec::new();
+                    let mut reports = Vec::new();
+                    for (t, dealt) in targets.iter().zip(roll.totals()) {
+                        let dealt = i64::from(dealt).max(0);
+                        parts.push(format!("{t} — {dealt}"));
+                        let l = format!("{line} → {t}: {dealt}");
+                        if let Some(r) =
+                            self.note_combat_roll(CombatRollKind::Damage, &hero, t, dealt, &l)
+                        {
+                            reports.push(r);
+                        }
+                    }
+                    damage = targets.first().map(|t| (t.clone(), total));
+                    shown = Some(format!("урон: {hero} → {}", parts.join(", ")));
+                    self.hero_series = None;
+                    Some(format!(
+                        "Урон {hero} по целям серии записан движком: {} — урон по этим целям не присылай{}",
+                        parts.join(", "),
+                        if reports.is_empty() { String::new() } else { format!(" ({})", reports.join("; ")) }
+                    ))
+                } else {
+                    match target {
                     Some(_) if missed.is_some() => Some(format!(
                         "Урон {hero} не записан: {} — урона нет",
                         missed.unwrap_or_default()
@@ -721,6 +757,7 @@ impl Session {
                         "Урон {hero} {total}: цель не ясна — запиши броском [[{total} > <цель> | урон: {hero}]]"
                     )),
                 }
+                }
             }
         } else {
             None
@@ -747,12 +784,45 @@ impl Session {
     /// Попадания последней серии атак героя (этот или прошлый ход мастера), если урон `label`
     /// («урон: Мистический заряд») — от той же атаки: крит ли каждое попадание.
     pub fn hero_series_hits(&self, label: &str) -> Option<Vec<bool>> {
+        self.hero_series_of(label).map(|hits| hits.iter().map(|(crit, _)| *crit).collect())
+    }
+
+    /// Попадания последней серии атак героя с целью каждого: (крит, цель).
+    fn hero_series_of(&self, label: &str) -> Option<&Vec<(bool, String)>> {
         let (turn, attack, hits) = self.hero_series.as_ref()?;
         let name = |l: &str| {
             fold(l.split_once(':').map_or(l, |(_, r)| r).split('→').next().unwrap_or("").trim())
         };
         (turn + 1 >= self.master_turn && !hits.is_empty() && name(label) == name(attack))
-            .then(|| hits.clone())
+            .then_some(hits)
+    }
+
+    /// Цели серии через запятую («Серый арбалетчик 1, 2, 3», «Вор, Громила и Тень», 0.12.0, тест
+    /// на Sonnet: три луча в трёх арбалетчиков ушли все в первого): участники боя по порядку;
+    /// голое число — номер при имени первой цели. `None` — одна цель или кто-то не найден.
+    fn split_targets(&self, named: &str) -> Option<Vec<String>> {
+        let combat = self.combat.as_ref()?;
+        let parts: Vec<String> = named
+            .replace(" и ", ",")
+            .split(',')
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .collect();
+        if parts.len() < 2 {
+            return None;
+        }
+        let base = parts[0].trim_end_matches(|c: char| c.is_ascii_digit()).trim().to_string();
+        parts
+            .iter()
+            .map(|p| {
+                let name = if p.chars().all(|c| c.is_ascii_digit()) {
+                    format!("{base} {p}")
+                } else {
+                    p.clone()
+                };
+                combat.find(&name).map(|i| combat.fighters[i].name.clone())
+            })
+            .collect()
     }
 
     /// Цели урона заклинания героя по площади: противники в строю, бросившие спасбросок в этом
@@ -1035,16 +1105,19 @@ impl Session {
         &mut self,
         hero_id: &str,
         hero: &str,
-        target: &str,
+        targets: &[String],
         roll: &crate::session::PlayerRoll,
     ) -> Option<(String, String)> {
         let (threshold, source) = self.hero_crit_threshold(hero_id, &roll.label);
         let count = roll.each.len();
+        let first = targets.first()?.clone();
+        let many = targets.iter().any(|t| *t != first);
         let (mut hits, mut crits, mut armor) = (0, 0, 0);
         let mut parts = Vec::new();
         let mut seen = Vec::new();
         let mut crit_hits = Vec::new();
         for (i, (&die, total)) in roll.each.iter().zip(roll.totals()).enumerate() {
+            let target = targets.get(i).unwrap_or(&first).as_str();
             let total = i64::from(total);
             let line = format!("{hero} — {} ({}-я): {total}", roll.label, i + 1);
             self.note_combat_roll(CombatRollKind::Attack, hero, target, total, &line);
@@ -1067,19 +1140,32 @@ impl Session {
                 i + 1
             );
             self.note_attack_outcome(hero, target, hit, &text);
-            parts.push(format!("{}-я: {total} — {mark}", i + 1));
+            if many {
+                parts.push(format!("{}-я → {target}: {total} против КД {ac} — {mark}", i + 1));
+            } else {
+                parts.push(format!("{}-я: {total} — {mark}", i + 1));
+            }
             let outcome = if hit { "попадание" } else { "промах" };
-            seen.push(format!("{total} ({outcome}{})", crit_mark(die, crit, source.as_deref())));
+            let mark = crit_mark(die, crit, source.as_deref());
+            if many {
+                seen.push(format!("{target} — {total} ({outcome}{mark})"));
+            } else {
+                seen.push(format!("{total} ({outcome}{mark})"));
+            }
             if hit {
-                crit_hits.push(crit);
+                crit_hits.push((crit, target.to_string()));
             }
         }
         self.hero_last_attack = Some((self.master_turn, crits > 0));
         self.hero_series = Some((self.master_turn, roll.label.clone(), crit_hits));
-        let mut text = format!(
-            "Атаки {hero} по цели {target} (КД {armor}), бросков {count}: {}",
-            parts.join("; ")
-        );
+        let mut text = if many {
+            format!("Атаки {hero} по разным целям, бросков {count}: {}", parts.join("; "))
+        } else {
+            format!(
+                "Атаки {hero} по цели {first} (КД {armor}), бросков {count}: {}",
+                parts.join("; ")
+            )
+        };
         if hits == 0 {
             text.push_str(" — все мимо: урон не бросается");
         } else {
@@ -1093,7 +1179,15 @@ impl Session {
                 }
             ));
         }
-        Some((text, format!("атака: {hero} → {target} — {}", seen.join(", "))))
+        if many && hits > 0 {
+            text.push_str("; урон каждого попадания движок спишет его цели");
+        }
+        let line = if many {
+            format!("атака: {hero} → {}", seen.join(", "))
+        } else {
+            format!("атака: {hero} → {first} — {}", seen.join(", "))
+        };
+        Some((text, line))
     }
 
     /// Порог крита для атаки героя: заклинание (атака листа с заклинателем или заклинание
@@ -2793,6 +2887,56 @@ mod tests {
         assert!(note.contains("не записан"), "{note}");
         let c = s.combat().unwrap();
         assert_eq!(c.fighters[c.find("Арбалетчик").unwrap()].damage, 0);
+    }
+
+    #[test]
+    fn beams_split_between_targets_land_on_each() {
+        let mut s = session();
+        let foes = (1..=3).map(|n| foe(&format!("Арбалетчик {n}"), 30)).collect();
+        s.start_combat(foes, false, &[]).unwrap();
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        s.set_expected_roll(Some(crate::session::ExpectedRoll {
+            what: "атака: Мистический заряд".into(),
+            target: "Арбалетчик 1, 2, 3".into(),
+            count: 3,
+            ..Default::default()
+        }));
+        let roll = crate::session::PlayerRoll {
+            label: "атака: Мистический заряд".into(),
+            dice: vec![15, 14, 2],
+            each: vec![15, 14, 2],
+            modifier: 5,
+            d20: true,
+            ..Default::default()
+        };
+        s.set_turn_ask(crate::session::TurnAsk { roll: Some(roll), ..Default::default() });
+        let note = s.apply_hero_roll().unwrap();
+        assert!(note.contains("2-я → Арбалетчик 2: 19"), "{note}");
+        let hero = hero_name(&s);
+        assert_eq!(
+            s.hero_roll_shown().unwrap(),
+            format!(
+                "атака: {hero} → Арбалетчик 1 — 20 (попадание), Арбалетчик 2 — 19 (попадание), Арбалетчик 3 — 7 (промах)"
+            )
+        );
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        s.set_expected_roll(None);
+        let roll = crate::session::PlayerRoll {
+            label: "урон: Мистический заряд".into(),
+            dice: vec![6, 4],
+            each: vec![6, 4],
+            modifier: 2,
+            ..Default::default()
+        };
+        s.set_turn_ask(crate::session::TurnAsk { roll: Some(roll), ..Default::default() });
+        s.apply_hero_roll().unwrap();
+        assert_eq!(
+            s.hero_roll_shown().unwrap(),
+            format!("урон: {hero} → Арбалетчик 1 — 8, Арбалетчик 2 — 6")
+        );
+        let c = s.combat().unwrap();
+        let dmg = |n: &str| c.fighters[c.find(n).unwrap()].damage;
+        assert_eq!((dmg("Арбалетчик 1"), dmg("Арбалетчик 2"), dmg("Арбалетчик 3")), (8, 6, 0));
     }
 
     #[test]

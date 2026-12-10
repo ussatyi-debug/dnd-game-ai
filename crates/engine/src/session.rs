@@ -298,13 +298,16 @@ impl PlayerRoll {
 pub const OPENING_TURNS: u32 = 8;
 pub const OPENING_CALM: u32 = 5;
 
+/// Серия атак героя одним броском: ход мастера, атака, по каждому попаданию — крит ли и цель.
+pub(crate) type HeroSeries = (u64, String, Vec<(bool, String)>);
+
 /// Короткоживущие следы хода, которые отмена хода возвращает к его началу (0.12.0): объявленный
 /// бросок, положенный спасбросок спутников, серия атак героя прошлого хода.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct TurnStart {
     pub(crate) expected: Option<ExpectedRoll>,
     pub(crate) death_save_due: bool,
-    pub(crate) hero_series: Option<(u64, String, Vec<bool>)>,
+    pub(crate) hero_series: Option<HeroSeries>,
     pub(crate) hero_last_attack: Option<(u64, bool)>,
 }
 
@@ -456,7 +459,7 @@ pub struct Session {
     /// Попадания последней серии атак героя одним броском (лучи): ход мастера, атака, крит
     /// по каждому попаданию — урон за них игрок бросает одним броском (0.11.3). В сохранение
     /// не идёт.
-    pub(crate) hero_series: Option<(u64, String, Vec<bool>)>,
+    pub(crate) hero_series: Option<HeroSeries>,
     /// В этом ходу мастера в бою действовал кто-то кроме героя — прошёл раунд для срока
     /// «Возрождения» (0.11.3). В сохранение не идёт.
     pub(crate) turn_others_acted: bool,
