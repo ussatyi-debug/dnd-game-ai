@@ -1061,7 +1061,9 @@ pub struct PoolTurn {
 
 /// Число броска в рассказе. Бросок с подписью на отдельной строке («[[1d20+2 | инициатива:
 /// Бандит 1]]» столбиком) — с подписью: «инициатива: Бандит 1 — 16», а не голое число.
-fn push_value(out: &mut String, rest: &str, label: Option<&str>, value: i64) {
+/// Возвращает `true`, если значение встало отдельной строкой с подписью: текст за ним — с нового
+/// абзаца (см. [`push_text`]).
+fn push_value(out: &mut String, rest: &str, label: Option<&str>, value: i64) -> bool {
     let line_start = out.rfind('\n').map_or(0, |i| i + 1);
     let before = out[line_start..].trim_matches(|c: char| c.is_whitespace() || "-*•>".contains(c));
     let after = rest.split('\n').next().unwrap_or("").trim();
@@ -1074,12 +1076,30 @@ fn push_value(out: &mut String, rest: &str, label: Option<&str>, value: i64) {
     match label.filter(|_| !only) {
         Some(l) if before.is_empty() && (after.is_empty() || after == ".") => {
             out.push_str(&format!("{l} — {value}"));
+            true
         }
         Some(l) if after_sentence => {
             out.truncate(out.trim_end_matches([' ', '\t']).len());
             out.push_str(&format!("\n\n{l} — {value}"));
+            true
         }
-        _ => out.push_str(&value.to_string()),
+        _ => {
+            out.push_str(&value.to_string());
+            false
+        }
+    }
+}
+
+/// Текст рассказа между выражениями. За строкой с подписью новая фраза — с нового абзаца
+/// (0.12.0, тест на Sonnet: «Атлетика: Брокк — 11 Звон разлетается над пирсом»); исход
+/// мастера («(попадание)», «— промах») остаётся на строке.
+fn push_text(out: &mut String, own_line: bool, chunk: &str) {
+    let tail = chunk.trim_start_matches([' ', '\t']);
+    if own_line && tail.starts_with(|c: char| c.is_alphabetic() || c == '«') {
+        out.push_str("\n\n");
+        out.push_str(tail);
+    } else {
+        out.push_str(chunk);
     }
 }
 
@@ -1098,9 +1118,10 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
     let mut downed_hits: Vec<String> = Vec::new();
     let asks_player = asks_player_roll(text);
     let mut rest = text;
+    let mut own_line = false;
     while let Some(start) = rest.find("[[") {
         let Some(len) = rest[start + 2..].find("]]") else { break };
-        out.push_str(&rest[..start]);
+        push_text(&mut out, std::mem::take(&mut own_line), &rest[..start]);
         let raw = rest[start + 2..start + 2 + len].trim();
         rest = &rest[start + 2 + len + 2..];
         // Метка готовой атаки (пак 0.12.0, H2): «Тролль 1: а1 → Гюнтер» — исход, урон и крит
@@ -1258,7 +1279,7 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
             initiative.and_then(|n| session.initiative_of(n).map(|v| (n, v)))
         {
             if !hidden {
-                push_value(&mut out, rest, label, value);
+                own_line = push_value(&mut out, rest, label, value);
             }
             let line = format!("инициатива: {name} — уже брошена: {value} (не перебрасывается)");
             session.log(format!("Бросок мастера: {line}"));
@@ -1269,7 +1290,7 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
         if let (Some(name), Ok(value)) = (initiative, expression.parse::<i64>()) {
             session.note_initiative(name, value);
             if !hidden {
-                push_value(&mut out, rest, label, value);
+                own_line = push_value(&mut out, rest, label, value);
             }
             let line = format!("инициатива: {name} — {value}");
             session.log(format!("Бросок мастера: {line}"));
@@ -1279,7 +1300,7 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
         // Число вместо выражения с подписью — итог игрока (урон, атака героя): не бросается.
         if let (Some(l), Ok(value)) = (parsed.as_ref(), expression.parse::<i64>()) {
             if !hidden {
-                push_value(&mut out, rest, label, value);
+                own_line = push_value(&mut out, rest, label, value);
             }
             let target_name = match target {
                 Some(t) => find_character(session, t)
@@ -1367,7 +1388,7 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
         };
         let total = roll.total.max(0);
         if !hidden {
-            push_value(&mut out, rest, label, total);
+            own_line = push_value(&mut out, rest, label, total);
         }
         if let Some(name) = initiative {
             session.note_initiative(name, total);
@@ -1611,7 +1632,7 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
             d20,
         });
     }
-    out.push_str(rest);
+    push_text(&mut out, own_line, rest);
     let commands = if commands.is_empty() {
         String::new()
     } else {
@@ -2101,6 +2122,10 @@ mod tests {
         );
         assert!(turn.text.contains("\n\nспасбросок ЛОВ: Корвус — "), "{}", turn.text);
         assert!(turn.text.contains("\n\nспасбросок ЛОВ: Гюнтер — "), "{}", turn.text);
+        // Новая фраза за строкой с подписью — с нового абзаца.
+        let turn = resolve_pool(&mut s, "Бьёт молотом. [[1d20+5 | Атлетика: Брокк]] Звон.", false);
+        assert!(turn.text.contains("\n\nАтлетика: Брокк — "), "{}", turn.text);
+        assert!(turn.text.ends_with("\n\nЗвон."), "{}", turn.text);
         // Внутри фразы — число как есть.
         let turn = resolve_pool(&mut s, "Удар: [[1d20+4 | атака: Вор]] против КД 15.", false);
         assert!(!turn.text.contains("атака: Вор —"), "{}", turn.text);
