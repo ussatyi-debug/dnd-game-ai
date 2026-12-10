@@ -622,6 +622,14 @@ fn pair_what(toks: &[Token], bare: &[usize]) -> Option<String> {
 /// Заявка игрока этого хода и текст заявки для мастера. Объявленный бросок (`expect_roll`)
 /// снимает запрос мастеру сразу после чтения заявки (живёт до следующей заявки игрока).
 pub fn prepare(session: &Session, player_text: &str) -> (TurnAsk, String) {
+    // Пометка движка к повтору хода («[ДВИЖОК: … не сходили: Совомедведь 2 …]») — не часть
+    // заявки: её числа ломали бросок героя (0.12.0, тест: «3d10: 10 + 7 + 3 = 20» с пометкой
+    // не прочитался, урон лучей при переспросе не записан).
+    if let Some(at) = player_text.find("\n[ДВИЖОК:") {
+        let (head, note) = player_text.split_at(at);
+        let (ask, text) = prepare(session, head);
+        return (ask, format!("{text}{note}"));
+    }
     let t = fold(player_text);
     let opening = player_text.trim_start().starts_with(OPENING_MARK);
     let describe = !opening
@@ -1209,6 +1217,13 @@ mod tests {
         let (ask, text) = prepare(&s, "14 и 9");
         assert!(ask.roll.is_none());
         assert!(text.contains("[ЧИСЛА В ЗАЯВКЕ: 14, 9"), "{text}");
+        // Пометка движка к повтору хода — не часть заявки, её числа не мешают броску.
+        let (ask, text) = prepare(
+            &s,
+            "17\n[ДВИЖОК: в прошлом варианте хода не сходили: Совомедведь 2 — перепиши ход]",
+        );
+        assert_eq!(ask.roll.unwrap().dice, vec![17]);
+        assert!(text.ends_with("перепиши ход]"), "{text}");
         // Новое объявление заменяет старое, cancel снимает.
         declare(&mut s, json!({"cmd":"expect_roll","what":"спасбросок ЛОВ"}));
         assert_eq!(read(&s, "12").roll.unwrap().label, "спасбросок ЛОВ");
