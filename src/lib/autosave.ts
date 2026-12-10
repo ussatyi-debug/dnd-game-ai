@@ -216,7 +216,14 @@ const webStore = {
     }
     try {
       window.localStorage.setItem(LOCAL_KEY(slot), JSON.stringify({ info, packed }));
-    } catch {
+    } catch (e) {
+      // Память браузера заполнена (около 5 МБ на сайт): сохранения больших кампаний её съедают
+      // (0.12.0, тест на Sonnet: ручное сохранение «недоступно», хотя память есть).
+      if (e instanceof DOMException && e.name === "QuotaExceededError") {
+        throw new Error(
+          "Память браузера заполнена — удалите старые сохранения (Загрузить сохранение → 🗑) или сохраните в файл.",
+        );
+      }
       throw new Error("Автосохранение недоступно: нет хранилища страницы и памяти браузера.");
     }
   },
