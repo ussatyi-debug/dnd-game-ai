@@ -2369,7 +2369,8 @@ mod tests {
             modifier: 2,
             ..Default::default()
         };
-        s.set_turn_ask(crate::session::TurnAsk { roll: Some(roll), ..Default::default() });
+        s.mark_turn_start();
+        s.set_turn_ask(crate::session::TurnAsk { roll: Some(roll.clone()), ..Default::default() });
         let note = s.apply_hero_roll().unwrap();
         assert!(note.contains("Урон"), "{note}");
         assert_eq!(
@@ -2377,6 +2378,17 @@ mod tests {
             format!("урон: {} → Арбалетчик — 23", hero_name(&s))
         );
         assert_eq!(s.hero_series_hits("урон: Мистический заряд"), None);
+        // Повтор хода (переспрос): серия снова на месте, урон — тот же.
+        let before = s.take_turn_start();
+        s.commit_master_turn(before, Vec::new());
+        s.undo_master_turn().unwrap();
+        assert_eq!(s.hero_series_hits("урон: Мистический заряд"), Some(vec![true, false]));
+        s.set_turn_ask(crate::session::TurnAsk { roll: Some(roll), ..Default::default() });
+        s.apply_hero_roll().unwrap();
+        assert_eq!(
+            s.hero_roll_shown().unwrap(),
+            format!("урон: {} → Арбалетчик — 23", hero_name(&s))
+        );
     }
 
     #[test]

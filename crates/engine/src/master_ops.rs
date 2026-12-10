@@ -68,15 +68,14 @@ pub(crate) struct UndoPoint {
     before: Checkpoint,
     after: Checkpoint,
     actions: Vec<String>,
-    /// Бросок, объявленный игроку к началу хода: отмена возвращает его (0.12.0, тест: повтор хода
-    /// терял «d20: 5» атаки героя — объявление снималось первым запросом).
-    expected: Option<crate::session::ExpectedRoll>,
+    /// Следы хода к его началу: отмена возвращает объявленный бросок (0.12.0, тест: повтор хода
+    /// терял «d20: 5» атаки героя), спасбросок спутников и серию атак героя (урон лучей при
+    /// повторе считался с модификатором один раз).
+    start: crate::session::TurnStart,
     /// Номер отменяемого хода мастера: отмена возвращает счёт ходов, и повтор идёт тем же ходом
     /// (готовые атаки, серия лучей героя прошлого хода — 0.12.0, тест: урон двух лучей при повторе
     /// посчитан с модификатором один раз).
     turn: u64,
-    /// Спасбросок от смерти спутников был положен в начале хода: отмена возвращает и его.
-    death_save_due: bool,
 }
 
 /// Что можно отменить.
@@ -171,8 +170,16 @@ impl Session {
     /// второй раз не вносит.
     pub fn mark_turn_start(&mut self) {
         self.turn_start = Some(self.checkpoint());
-        self.turn_start_expected = self.expected_roll.clone();
-        self.turn_start_due = self.death_save_due;
+        self.turn_start_snapshot = self.turn_start_state();
+    }
+
+    fn turn_start_state(&self) -> crate::session::TurnStart {
+        crate::session::TurnStart {
+            expected: self.expected_roll.clone(),
+            death_save_due: self.death_save_due,
+            hero_series: self.hero_series.clone(),
+            hero_last_attack: self.hero_last_attack,
+        }
     }
 
     /// Точка отмены хода: начало хода, если оно отмечено, иначе — текущее состояние.
@@ -180,8 +187,7 @@ impl Session {
         match self.turn_start.take() {
             Some(start) => start,
             None => {
-                self.turn_start_expected = self.expected_roll.clone();
-                self.turn_start_due = self.death_save_due;
+                self.turn_start_snapshot = self.turn_start_state();
                 self.checkpoint()
             }
         }
@@ -248,9 +254,8 @@ impl Session {
                     before,
                     after,
                     actions,
-                    expected: self.turn_start_expected.clone(),
+                    start: self.turn_start_snapshot.clone(),
                     turn,
-                    death_save_due: self.turn_start_due,
                 })
             });
             return;
@@ -301,9 +306,8 @@ impl Session {
                 before,
                 after,
                 actions,
-                expected: self.turn_start_expected.clone(),
+                start: self.turn_start_snapshot.clone(),
                 turn,
-                death_save_due: self.turn_start_due,
             })
         });
     }
@@ -326,9 +330,8 @@ impl Session {
                         before,
                         after,
                         actions,
-                        expected: self.turn_start_expected.clone(),
+                        start: self.turn_start_snapshot.clone(),
                         turn: self.master_turn.saturating_sub(1),
-                        death_save_due: self.turn_start_due,
                     }));
                 }
             }
@@ -353,11 +356,13 @@ impl Session {
         }
         let actions = point.actions;
         self.restore(point.before);
-        self.expected_roll = point.expected;
+        self.expected_roll = point.start.expected;
+        self.hero_series = point.start.hero_series;
+        self.hero_last_attack = point.start.hero_last_attack;
         // Повтор — тем же ходом: счёт ходов назад, следы отменённого хода снимаются.
         let turn = point.turn;
         self.master_turn = turn;
-        self.death_save_due = point.death_save_due;
+        self.death_save_due = point.start.death_save_due;
         self.hero_roll_applied = None;
         if self.rest_xp.is_some_and(|(t, _)| t == turn) {
             self.rest_xp = None;

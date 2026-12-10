@@ -298,6 +298,16 @@ impl PlayerRoll {
 pub const OPENING_TURNS: u32 = 8;
 pub const OPENING_CALM: u32 = 5;
 
+/// Короткоживущие следы хода, которые отмена хода возвращает к его началу (0.12.0): объявленный
+/// бросок, положенный спасбросок спутников, серия атак героя прошлого хода.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct TurnStart {
+    pub(crate) expected: Option<ExpectedRoll>,
+    pub(crate) death_save_due: bool,
+    pub(crate) hero_series: Option<(u64, String, Vec<bool>)>,
+    pub(crate) hero_last_attack: Option<(u64, bool)>,
+}
+
 /// Бросок, объявленный мастером (`expect_roll`, 0.10.8): что бросает игрок. Живёт до
 /// следующей заявки игрока; идёт в сохранение.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -423,8 +433,8 @@ pub struct Session {
     /// Состояние до начала хода мастера (до бросков игрока и мастера): отмена хода откатывает
     /// и броски этого хода (0.11.1). Снимается при итоге хода; в сохранение не идёт.
     pub(crate) turn_start: Option<crate::master_ops::Checkpoint>,
-    /// Объявленный бросок к началу хода мастера (для отмены хода, 0.12.0).
-    pub(crate) turn_start_expected: Option<ExpectedRoll>,
+    /// Следы хода к его началу (для отмены хода, 0.12.0).
+    pub(crate) turn_start_snapshot: TurnStart,
     /// Бросок героя, уже внесённый в бой в этом ходу мастера (номер хода, ключ броска, строка
     /// для мастера, урон по цели) — повтор запроса после сбоя связи не вносит его второй раз.
     pub(crate) hero_roll_applied: Option<HeroRollApplied>,
@@ -448,8 +458,6 @@ pub struct Session {
     pub(crate) turn_others_acted: bool,
     /// Прошёл раунд боя: спутники на 0 хитов бросят спасбросок от смерти в начале хода.
     pub(crate) death_save_due: bool,
-    /// То же к началу хода мастера (для отмены хода).
-    pub(crate) turn_start_due: bool,
     /// Готовые атаки бойцов этого хода мастера (пак 0.12.0, H2). В сохранение не идут.
     pub(crate) prepared: Option<crate::prepared::Prepared>,
     /// Начало последнего длительного отдыха в минутах игры (день × сутки + время), 0.11.2.
@@ -629,7 +637,7 @@ impl Session {
             tasks: Vec::new(),
             chat_archive: Vec::new(),
             turn_start: None,
-            turn_start_expected: None,
+            turn_start_snapshot: TurnStart::default(),
             hero_roll_applied: None,
             turn_attacks: Vec::new(),
             turn_narration: String::new(),
@@ -638,7 +646,6 @@ impl Session {
             hero_series: None,
             turn_others_acted: false,
             death_save_due: true,
-            turn_start_due: true,
             prepared: None,
             last_long_rest: None,
             pool_damage: Vec::new(),

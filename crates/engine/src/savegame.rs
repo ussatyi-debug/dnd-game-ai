@@ -332,7 +332,7 @@ impl Session {
         self.undo = None;
         self.campaign = save.campaign;
         self.turn_start = None;
-        self.turn_start_expected = None;
+        self.turn_start_snapshot = crate::session::TurnStart::default();
         self.hero_roll_applied = None;
         self.rest_xp = None;
         self.sync_weapon_attacks_on_load();
