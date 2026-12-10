@@ -636,7 +636,9 @@ pub fn prepare(session: &Session, player_text: &str) -> (TurnAsk, String) {
         && !crate::scene::out_of_game(player_text)
         && ["опиши", "допиши", "продолжи", "еще раз", "подробнее"].iter().any(|w| t.contains(w));
     let mut ask = TurnAsk { roll: None, describe, opening };
-    if opening {
+    // Реплика вне игры — не бросок: её числа о прошлом (0.12.0, тест: «(вне игры: зелье 2d4+2,
+    // выпало 6, итого 8 — запиши; потом жду бросок атаки)» — 2, 6, 8 сочтены тремя лучами).
+    if opening || crate::scene::out_of_game(player_text) {
         return (ask, player_text.to_string());
     }
     let toks = tokens(player_text);
@@ -1168,6 +1170,17 @@ mod tests {
         // Бросок рядом с номером бойца — по-прежнему бросок.
         declare(&mut s, json!({"cmd":"expect_roll","what":"Внимательность"}));
         assert_eq!(read(&s, "смотрю на Гуля 2: 15").roll.unwrap().dice, vec![15]);
+    }
+
+    #[test]
+    fn out_of_game_numbers_are_not_a_roll() {
+        let mut s = session();
+        declare(&mut s, json!({"cmd":"expect_roll","what":"Внимательность"}));
+        let text = "(вне игры: зелье 2d4+2, выпало 6, итого 8 — запиши. Потом жду бросок.)";
+        let (ask, shown) = prepare(&s, text);
+        assert!(ask.roll.is_none());
+        assert_eq!(shown, text);
+        assert_eq!(read(&s, "15").roll.unwrap().dice, vec![15]);
     }
 
     #[test]
