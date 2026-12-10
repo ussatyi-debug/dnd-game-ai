@@ -1326,8 +1326,9 @@ fn pool_heals(session: &Session, text: &str, blocks: Vec<String>) -> Vec<String>
     let owners: Vec<&dnd_engine::Character> =
         session.party().iter().filter(|c| c.resource(POOL).is_some()).collect();
     // Названный в рассказе: по началу одного из слов имени («Гюнтер» → «гюнт»).
-    let named: Vec<&&dnd_engine::Character> = owners
+    let named: Vec<&dnd_engine::Character> = owners
         .iter()
+        .copied()
         .filter(|c| {
             c.name
                 .split(|ch: char| !ch.is_alphabetic())
