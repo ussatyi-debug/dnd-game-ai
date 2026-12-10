@@ -510,6 +510,10 @@ fn check_shown(roll: &crate::session::PlayerRoll, hero: &str) -> String {
     };
     let mode =
         if roll.mode.trim().is_empty() { String::new() } else { format!(", {}", roll.mode.trim()) };
+    // Чей бросок, подпись уже говорит («Внимательность: Юссач» — дозор фамильяра).
+    if label.contains(':') {
+        return format!("{label} — {total}{parts}{mode}{nat}");
+    }
     format!("{label}: {hero} — {total}{parts}{mode}{nat}")
 }
 

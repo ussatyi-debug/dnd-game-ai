@@ -477,8 +477,36 @@ fn potion_heal(name: &str) -> Option<(&'static str, &'static str, i32)> {
     })
 }
 
+/// Проверка фамильяра, которую по правилам кампании бросает игрок («Внимательность: Юссач»,
+/// дозор): модификатор — из листа фамильяра, не героя (0.12.0, тест на Sonnet: дозор Юссача
+/// посчитан как «Внимательность: Сэр Никис Стрэндж — 9 (3 + 6)»).
+fn familiar_roll(session: &Session, what: &str) -> Option<SheetRoll> {
+    let (skill, who) = what.split_once(':')?;
+    let who = fold(who);
+    if who.is_empty() || skill.trim().is_empty() {
+        return None;
+    }
+    let c = session.party().iter().find(|c| {
+        c.kind == CharacterKind::Familiar && {
+            let name = fold(&c.name);
+            name == who || name.starts_with(&who) || who.starts_with(&name)
+        }
+    })?;
+    let (_, modifier, label) = check_modifier(session, &c.id, skill.trim()).ok()?;
+    Some(SheetRoll {
+        label: format!("{label}: {}", c.name),
+        modifier,
+        d20: true,
+        dice: String::new(),
+        exhausted: true,
+    })
+}
+
 /// Бросок героя, как [`hero_roll`], с кругом ячейки для заклинания (0 — по листу).
 pub(crate) fn hero_roll_at(session: &Session, what: &str, level: u8) -> Result<SheetRoll, String> {
+    if let Some(roll) = familiar_roll(session, what) {
+        return Ok(roll);
+    }
     let mut roll = sheet_roll(session, what, level)?;
     // Истощение 2024 — к каждому тесту d20, кроме спасброска от смерти (его считает движок по
     // кубу) и бросков, уже посчитанных через `check_modifier` (там штраф вычтен) (0.11.2).
@@ -2469,6 +2497,14 @@ mod tests {
             ("Ловкость", c.abilities.modifier(dnd_engine::Ability::Dexterity))
         );
         assert_eq!(hero_roll(&s, "проверка ловкости").unwrap().label, "Ловкость");
+        // Дозор фамильяра — по листу фамильяра.
+        if let Some(f) = s.party().iter().find(|c| c.kind == CharacterKind::Familiar) {
+            let name = f.name.clone();
+            let roll = hero_roll_at(&s, &format!("Внимательность: {name}"), 0).unwrap();
+            assert_eq!(roll.label, format!("Внимательность: {name}"));
+            let (_, m, _) = check_modifier(&s, &f.id.clone(), "Внимательность").unwrap();
+            assert_eq!(roll.modifier, m);
+        }
         assert_eq!(hero_roll(&s, "Ловкость рук").unwrap().label, "Ловкость рук");
         assert_eq!(hero_roll(&s, "спасбросок МДР").unwrap().label, "спасбросок МДР");
         assert_eq!(hero_roll(&s, "инициатива").unwrap().label, "Инициатива");
