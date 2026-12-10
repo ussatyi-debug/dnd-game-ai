@@ -817,6 +817,8 @@ impl Session {
         let mut out = Vec::new();
         let mut waiting = Vec::new();
         let story = fold(text);
+        let words: Vec<&str> =
+            story.split(|ch: char| !ch.is_alphabetic()).filter(|w| !w.is_empty()).collect();
         for name in silent {
             let party = self
                 .combat
@@ -835,10 +837,12 @@ impl Session {
             // Спутник есть в рассказе — мастер описал его действие (бежит, прикрывает, лечит):
             // не атака (0.12.0, тест на Sonnet: Валерия «закрывает вас от стрелков», а движок
             // ударил ею бандита кадилом за 60 футов).
+            // Имя — в именительном падеже, подлежащим: «в спины Брокка» — не действие Брокка
+            // (0.12.0, тест на Sonnet: Брокк не бил, его имя стояло в чужой фразе).
             let named = name
                 .split(|ch: char| !ch.is_alphabetic())
                 .filter(|w| w.chars().count() > 3)
-                .any(|w| story.contains(&fold(w).chars().take(4).collect::<String>()));
+                .any(|w| words.iter().any(|s| *s == fold(w)));
             if named {
                 let _ = self.resolve_prepared(&format!("{name}: ждёт"));
                 continue;
@@ -1082,6 +1086,16 @@ mod tests {
         let lines = s.prepared_fill("Корвус уходит в тень у бочек. Никис, ваш ход.");
         assert!(!lines.iter().any(|l| l.starts_with("Корвус")), "{lines:?}");
         assert!(s.prepared_missing().0.is_empty());
+        // Имя в чужой фразе («теснит Корвуса») — не действие спутника: он бьёт сам.
+        let mut s = session();
+        s.start_combat(vec![troll()], false, &[]).unwrap();
+        s.mark_turn_start();
+        s.prepare_attacks();
+        s.combat.as_mut().unwrap().opened_turn = 0;
+        s.master_turn = 5;
+        s.prepared.as_mut().unwrap().turn = 5;
+        let lines = s.prepared_fill("Тролль теснит Корвуса к стене. Никис, ваш ход.");
+        assert!(lines.iter().any(|l| l.starts_with("Корвус")), "{lines:?}");
     }
 
     #[test]
