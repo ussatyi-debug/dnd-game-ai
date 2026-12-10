@@ -272,8 +272,13 @@ impl Session {
             self.battle_seen = true;
         } else if self.battle_seen {
             self.battle_seen = false;
-            self.battle_unrewarded = true;
-            self.battle_unrewarded_turns = 0;
+            // Пометка опыта уже в этом ходу (бой закрыт и отмечен одним ответом) — не забыта
+            // (0.12.0, тест на Sonnet: «Бой в склепе…» мастера и через три хода «Бой (Собор…) —
+            // по бестиарию (пометку записал движок)» — опыт за бой дважды).
+            if self.last_xp_note_turn != Some(turn) {
+                self.battle_unrewarded = true;
+                self.battle_unrewarded_turns = 0;
+            }
         }
         self.reward_forgotten_battle();
         self.age_due_timers();

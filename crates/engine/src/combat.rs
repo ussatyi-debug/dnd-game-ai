@@ -2283,6 +2283,19 @@ mod tests {
     }
 
     #[test]
+    fn battle_noted_in_the_closing_turn_is_not_noted_again() {
+        let mut s = session();
+        s.start_combat(vec![NewFighter { xp: 50, ..foe("Бандит", 11) }], false, &[]).unwrap();
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        s.end_combat("победа", None).unwrap();
+        s.note_xp("Бой с бандитом у моста", 50).unwrap();
+        for _ in 0..4 {
+            s.commit_master_turn(s.checkpoint(), Vec::new());
+        }
+        assert_eq!(s.xp_log.len(), 1, "{:?}", s.xp_log);
+    }
+
+    #[test]
     fn quiet_combat_only_reminds_and_ooc_does_not_count() {
         let mut s = session();
         s.start_combat(vec![foe("Рабочий", 4)], false, &[]).unwrap();
