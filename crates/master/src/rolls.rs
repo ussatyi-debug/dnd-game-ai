@@ -584,10 +584,25 @@ fn sheet_roll(session: &Session, what: &str, level: u8) -> Result<SheetRoll, Str
             }
         }
         let (meta, _, default_level, ability) = hero_spell(c, &name).ok_or_else(|| {
-            format!(
-                "у {} нет атаки или заклинания «{name}»: {kind}: <оружие или заклинание из листа>",
-                c.name
-            )
+            // Заклинание спутника (0.12.0, тест: «пусть Валерия вылечит Корвуса» — мастер
+            // попросил бросок лечения у игрока): его кубы — пул мастера.
+            let owner = session.party().iter().find(|m| {
+                m.kind == CharacterKind::Companion
+                    && (hero_spell(m, &name).is_some()
+                        || attack_named(&m.details().attacks, &name).is_some())
+            });
+            match owner {
+                Some(m) => format!(
+                    "«{name}» — у {}, не у героя: бросок спутника не проси у игрока — пул с \
+подписью [[кубы+мод > id цели | {kind}: {}]]",
+                    m.name, m.name
+                ),
+                None => format!(
+                    "у {} нет атаки или заклинания «{name}»: {kind}: <оружие или заклинание из \
+листа>",
+                    c.name
+                ),
+            }
         })?;
         let level = if level > 0 { level.max(meta.level) } else { default_level };
         // «урон: Лечение ран» — всё равно лечение (0.11.2: движок списал «урон» лечения с
@@ -2000,6 +2015,13 @@ mod tests {
         // Подпись по имени противника, похожему на оружие героя, — не бросок героя.
         assert!(hero_damage_label(&s, "Арбалетчик").is_none());
         assert!(hero_damage_label(&s, "Вор").is_none());
+    }
+
+    #[test]
+    fn companion_spell_is_not_asked_from_the_player() {
+        let s = session();
+        let err = hero_roll_at(&s, "лечение: Лечение ран", 3).unwrap_err();
+        assert!(err.contains("не у героя") && err.contains("пул"), "{err}");
     }
 
     #[test]
