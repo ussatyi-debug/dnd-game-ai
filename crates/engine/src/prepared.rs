@@ -670,7 +670,50 @@ impl Session {
     /// Повтор хода (решение владельца 10.12.2026): ход дошёл до героя или бойцы уже действовали,
     /// а у бойца с готовыми атаками нет ни метки, ни «ждёт». Строка для заявки повтора; `None` —
     /// повтор не нужен (ход оборвался на броске героя, все сходили).
+    /// Конец хода мастера: кто сходил готовыми атаками. Герой в этом ходу действовал (его бросок
+    /// внесён или броска героя мастер не ждёт) — счёт заново; нет — сходившие второй раз до хода
+    /// героя попадают в `double_acted`.
+    pub(crate) fn note_acted_fighters(&mut self, turn: u64) {
+        if self.combat.is_none() {
+            self.acted_since_hero.clear();
+            return;
+        }
+        let used: Vec<String> = self
+            .prepared
+            .as_ref()
+            .filter(|p| p.turn == turn)
+            .map(|p| {
+                p.fighters
+                    .iter()
+                    .filter(|f| f.slots.iter().any(|s| s.used))
+                    .map(|f| f.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let hero_acted = self.expected_roll.is_none()
+            || self.hero_roll_applied.as_ref().is_some_and(|d| d.turn == turn);
+        if hero_acted {
+            self.acted_since_hero = used;
+            return;
+        }
+        for name in used {
+            if self.acted_since_hero.contains(&name) {
+                self.double_acted.push(name);
+            } else {
+                self.acted_since_hero.push(name);
+            }
+        }
+    }
+
     pub fn prepared_reask(&self, text: &str) -> Option<String> {
+        let double = (!self.double_acted.is_empty()).then(|| {
+            format!(
+                "[ДВИЖОК: в прошлом варианте хода снова ходили {} — после прошлого действия героя \
+они уже ходили, до его хода второй раз не ходят. Перепиши ход: им — [[Боец: ждёт]], а их удары \
+из рассказа убери.]",
+                self.double_acted.join(", ")
+            )
+        });
         let silent = self.silent_after(text).map(|silent| {
             format!(
                 "[ДВИЖОК: в прошлом варианте хода не сходили: {} — их атаки уже брошены в «[ГОТОВЫЕ \
@@ -686,10 +729,8 @@ impl Session {
                 order.join(", ")
             )
         });
-        match (silent, order) {
-            (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
-            (a, b) => a.or(b),
-        }
+        let notes: Vec<String> = [double, silent, order].into_iter().flatten().collect();
+        (!notes.is_empty()).then(|| notes.join("\n"))
     }
 
     /// Бойцы с готовыми атаками действовали в рассказе не в порядке инициативы (0.12.0, тест на
@@ -1064,6 +1105,44 @@ mod tests {
         assert!(hit.text.contains("лежит на 0 хитов"), "{}", hit.text);
         let fails = s.party().iter().find(|c| c.id == hero.id).unwrap().profile.death_failures;
         assert!(fails >= 1, "{fails}");
+    }
+
+    #[test]
+    fn foe_acting_twice_before_the_hero_is_reasked() {
+        let mut s = session();
+        s.start_combat(vec![troll()], false, &[]).unwrap();
+        // Ход 1: героя не ждут (его действие разыграно) — тролль бьёт после героя.
+        s.mark_turn_start();
+        let before = s.take_turn_start();
+        s.prepare_attacks();
+        s.resolve_prepared("Тролль: а1 → Никис").unwrap().unwrap();
+        s.expected_roll = None;
+        s.commit_master_turn(before, Vec::new());
+        assert!(s.prepared_reask("Тролль бьёт. Ваш ход.").is_none());
+        // Ход 2: герой заявил атаку, мастер ждёт броска — а тролль бьёт снова.
+        s.mark_turn_start();
+        let before = s.take_turn_start();
+        s.prepare_attacks();
+        s.resolve_prepared("Тролль: а1 → Никис").unwrap().unwrap();
+        s.expected_roll = Some(ExpectedRoll {
+            what: "атака: Кинжал → Тролль".into(),
+            ..Default::default()
+        });
+        s.commit_master_turn(before, Vec::new());
+        let note = s.prepared_reask("Тролль бьёт снова. Бросайте атаку.").unwrap();
+        assert!(note.contains("снова ходили Тролль"), "{note}");
+        // Переспрос: отмена хода возвращает счёт к его началу.
+        s.undo_master_turn().unwrap();
+        assert!(s.double_acted.is_empty());
+        assert_eq!(s.acted_since_hero, vec!["Тролль".to_string()]);
+        // Ход героя разыгран (бросок внесён) — счёт заново, тролль снова может бить.
+        s.mark_turn_start();
+        let before = s.take_turn_start();
+        s.prepare_attacks();
+        s.resolve_prepared("Тролль: а1 → Никис").unwrap().unwrap();
+        s.expected_roll = None;
+        s.commit_master_turn(before, Vec::new());
+        assert!(s.double_acted.is_empty());
     }
 
     #[test]

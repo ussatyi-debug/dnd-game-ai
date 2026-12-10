@@ -312,6 +312,7 @@ pub(crate) struct TurnStart {
     pub(crate) death_save_due: bool,
     pub(crate) hero_series: Option<HeroSeries>,
     pub(crate) hero_last_attack: Option<(u64, bool)>,
+    pub(crate) acted_since_hero: Vec<String>,
 }
 
 /// Бросок, объявленный мастером (`expect_roll`, 0.10.8): что бросает игрок. Живёт до
@@ -457,6 +458,11 @@ pub struct Session {
     /// Рассказ хода до команд: спутник, который по рассказу «остаётся» или «стережёт», со
     /// сценой не уходит (0.12.0).
     pub(crate) turn_story: String,
+    /// Бойцы, что сходили готовыми атаками после последнего действия героя (0.12.0, тест на
+    /// Sonnet: ветеран бил в конце хода и снова в начале следующего, до хода героя).
+    pub(crate) acted_since_hero: Vec<String>,
+    /// Бойцы, сходившие в последнем ходу мастера второй раз до хода героя — для переспроса.
+    pub(crate) double_acted: Vec<String>,
     /// Строки исходов готовых атак этого хода: переписанный проверкой ход без них не берётся.
     pub(crate) turn_outcomes: Vec<String>,
     /// Команды, которые мастер написал в рассказе двухшагового хода (0.11.2): лечение, которое
@@ -659,6 +665,8 @@ impl Session {
             turn_attacks: Vec::new(),
             turn_narration: String::new(),
             turn_story: String::new(),
+            acted_since_hero: Vec::new(),
+            double_acted: Vec::new(),
             turn_outcomes: Vec::new(),
             turn_written: String::new(),
             hero_last_attack: None,

@@ -336,6 +336,8 @@ impl Session {
         self.campaign = save.campaign;
         self.turn_start = None;
         self.turn_start_snapshot = crate::session::TurnStart::default();
+        self.acted_since_hero.clear();
+        self.double_acted.clear();
         self.hero_roll_applied = None;
         self.rest_xp = None;
         self.sync_weapon_attacks_on_load();

@@ -180,6 +180,7 @@ impl Session {
             death_save_due: self.death_save_due,
             hero_series: self.hero_series.clone(),
             hero_last_attack: self.hero_last_attack,
+            acted_since_hero: self.acted_since_hero.clone(),
         }
     }
 
@@ -233,6 +234,10 @@ impl Session {
         // Сцена сменилась (новое место, день, сон, скачок времени), а сводку «СЕЙЧАС» в этом ходу
         // мастер не прислал или движок её не узнал — старая сводка тянула бы мастера в прошлое.
         let turn = self.master_turn;
+        self.double_acted.clear();
+        if !self.turn_out_of_game {
+            self.note_acted_fighters(turn);
+        }
         self.master_turn += 1;
         self.city = self.scene_city();
         self.turn_narration.clear();
@@ -367,6 +372,8 @@ impl Session {
         self.expected_roll = point.start.expected;
         self.hero_series = point.start.hero_series;
         self.hero_last_attack = point.start.hero_last_attack;
+        self.acted_since_hero = point.start.acted_since_hero;
+        self.double_acted.clear();
         // Повтор — тем же ходом: счёт ходов назад, следы отменённого хода снимаются.
         let turn = point.turn;
         self.master_turn = turn;
