@@ -129,11 +129,18 @@ const GENERIC: &[(&str, &str)] = &[
 /// Предметы-боеприпасы: не оружие, но нужны оружию со свойством «боеприпасы».
 const AMMO: &[&str] = &["болт", "стрел", "пул", "снаряд", "дроб", "игл", "камн", "камен"];
 
+/// Сломанное — не оружие: «Обломок посоха Кестлера» добавил в атаки «Боевой посох» (0.12.0,
+/// тест на Sonnet). Основы слов.
+const BROKEN: &[&str] = &["облом", "сломан", "осколо", "обрубо"];
+
 /// Оружие из таблицы по названию предмета: точное название, название внутри («старый лёгкий
 /// арбалет»), затем другие названия («метательный нож» → кинжал).
 pub fn weapon_for(name: &str) -> WeaponMatch {
     let ws = words(name);
-    if ws.is_empty() || ws.iter().any(|w| AMMO.iter().any(|a| w.starts_with(a))) {
+    if ws.is_empty()
+        || ws.iter().any(|w| AMMO.iter().any(|a| w.starts_with(a)))
+        || ws.iter().any(|w| BROKEN.iter().any(|b| w.starts_with(b)))
+    {
         return WeaponMatch::None;
     }
     let mut by_length: Vec<&'static WeaponRow> = table::WEAPONS.iter().collect();
@@ -406,6 +413,8 @@ mod tests {
         assert_eq!(name("Арбалет"), "?");
         assert_eq!(name("Болты для арбалета"), "-");
         assert_eq!(name("Ножны"), "-");
+        assert_eq!(name("Обломок посоха Кестлера"), "-");
+        assert_eq!(name("Сломанный лёгкий арбалет"), "-");
         assert_eq!(name("Набор для фальсификации"), "-");
         assert_eq!(armor_for("Кожаный доспех").unwrap().ac, 11);
         assert_eq!(armor_for("Проклёпанный кожаный доспех").unwrap().ac, 12);
