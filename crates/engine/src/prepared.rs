@@ -249,7 +249,11 @@ impl Session {
         let Some(combat) = self.combat.as_ref() else { return Vec::new() };
         let mut out = Vec::new();
         for f in &combat.fighters {
-            if f.status != FighterStatus::Active {
+            // Член отряда на 0 хитов — тоже цель: удар по лежащему — провал спасброска от смерти
+            // (0.12.0, тест на Sonnet: три болта убийцы в лежащего Никиса отклонены «не в бою»,
+            // а мастер описал попадания).
+            let downed_member = !f.party_id.is_empty() && f.status == FighterStatus::Down;
+            if f.status != FighterStatus::Active && !downed_member {
                 continue;
             }
             let enemy = match side {
@@ -1044,6 +1048,20 @@ mod tests {
         s.prepare_attacks();
         let hit = s.resolve_prepared("Кто-то без атак: ждёт").unwrap().unwrap();
         assert!(hit.text.is_empty());
+    }
+
+    #[test]
+    fn foe_strikes_the_downed_hero() {
+        let mut s = session();
+        s.start_combat(vec![troll()], false, &[]).unwrap();
+        let hero = s.party().iter().find(|c| c.kind == CharacterKind::Player).unwrap().clone();
+        let full = hero.hit_points.current + hero.hit_points.temporary;
+        s.change_hp(&hero.id, HpChange::Damage(full)).unwrap();
+        s.prepare_attacks();
+        let hit = s.resolve_prepared("Тролль: а1 → Никис").unwrap().unwrap();
+        assert!(hit.text.contains("лежит на 0 хитов"), "{}", hit.text);
+        let fails = s.party().iter().find(|c| c.id == hero.id).unwrap().profile.death_failures;
+        assert!(fails >= 1, "{fails}");
     }
 
     #[test]
