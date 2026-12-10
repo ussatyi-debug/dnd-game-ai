@@ -437,6 +437,8 @@ pub struct Session {
     pub(crate) turn_start_snapshot: TurnStart,
     /// Ход мастера с коротким отдыхом: спросить игрока о костях хитов спутников (0.12.0).
     pub(crate) hit_dice_offer_turn: Option<u64>,
+    /// Ход мастера последней пометки опыта: та же пометка ходом позже — повтор (0.12.0).
+    pub(crate) last_xp_note_turn: Option<u64>,
     /// Бросок героя, уже внесённый в бой в этом ходу мастера (номер хода, ключ броска, строка
     /// для мастера, урон по цели) — повтор запроса после сбоя связи не вносит его второй раз.
     pub(crate) hero_roll_applied: Option<HeroRollApplied>,
@@ -649,6 +651,7 @@ impl Session {
             turn_others_acted: false,
             death_save_due: true,
             hit_dice_offer_turn: None,
+            last_xp_note_turn: None,
             prepared: None,
             last_long_rest: None,
             pool_damage: Vec::new(),

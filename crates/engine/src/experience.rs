@@ -351,6 +351,27 @@ impl Session {
             if text.is_empty() {
                 return Err(EngineError::Experience("пустая пометка опыта".into()));
             }
+            // Та же пометка ходом позже другими словами (0.12.0, тест на Sonnet: «День 100: захват
+            // Серого плаща» и следующим ходом «Захват Серого плаща: бой за бестиарием» — опыт за
+            // один бой дважды).
+            if let (Some(last), Some(turn)) = (self.xp_log.last(), self.last_xp_note_turn) {
+                let words = |t: &str| -> Vec<String> {
+                    t.to_lowercase()
+                        .replace('ё', "е")
+                        .split(|c: char| !c.is_alphabetic())
+                        .filter(|w| w.chars().count() > 3)
+                        .map(|w| w.chars().take(5).collect())
+                        .collect()
+                };
+                let old = words(&last.text);
+                let shared = words(text).iter().filter(|w| old.contains(w)).count();
+                if turn + 2 >= self.master_turn && turn != self.master_turn && shared >= 2 {
+                    return Err(EngineError::Experience(format!(
+                        "эта пометка уже в журнале: «{}» — повтор не пишу",
+                        last.text
+                    )));
+                }
+            }
             if self.xp_log.len() >= MAX_XP_NOTES {
                 let merged: Vec<XpNote> = self.xp_log.drain(..2).collect();
                 self.xp_log.insert(
@@ -363,6 +384,7 @@ impl Session {
                 );
             }
             self.xp_log.push(XpNote { day: self.scene.day, text: text.to_string(), xp });
+            self.last_xp_note_turn = Some(self.master_turn);
             self.battle_unrewarded = false;
             Ok(self.xp_log.len())
         })();
@@ -581,6 +603,20 @@ mod tests {
     use crate::resource::RestKind;
     use crate::rng::Xoshiro256;
     use crate::session::Session;
+
+    #[test]
+    fn same_note_a_turn_later_is_a_repeat() {
+        let mut s = Session::demo(Xoshiro256::from_seed(1));
+        s.note_xp("День 100: захват Серого плаща", 200).unwrap();
+        s.master_turn += 1;
+        let err = s.note_xp("Захват Серого плаща: бой за бестиарием", 200).unwrap_err();
+        assert!(err.to_string().contains("уже в журнале"), "{err}");
+        // Другая пометка — пишется; та же — через несколько ходов — тоже (новый бой).
+        s.note_xp("Разгадали шифр на карте", 100).unwrap();
+        s.master_turn += 5;
+        s.note_xp("Засада Серого плаща у лавки", 150).unwrap();
+        assert_eq!(s.xp_status().notes.len(), 3);
+    }
 
     #[test]
     fn small_award_keeps_the_log() {
