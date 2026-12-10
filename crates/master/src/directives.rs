@@ -1516,7 +1516,12 @@ fn out_of_game_commands(blocks: &[String]) -> (Vec<String>, Vec<String>) {
                 if matches!(name.as_str(), "roll" | "query" | "roll_total") {
                     continue;
                 }
-                if OUT_OF_GAME_REFUSED.contains(&name.as_str()) || moves_time {
+                // Исправление состояния бойца («маг на ногах, верни в бой») — учёт, не ход боя
+                // (0.12.0, тест на Sonnet: мастер признал ошибку, а вернуть мага не мог).
+                let status_fix = name == "combat"
+                    && value.get("set").is_some()
+                    && ["start", "add", "end", "foes"].iter().all(|f| value.get(f).is_none());
+                if (OUT_OF_GAME_REFUSED.contains(&name.as_str()) && !status_fix) || moves_time {
                     skipped.push(if moves_time {
                         "scene со временем".into()
                     } else {
@@ -2117,10 +2122,12 @@ mod tests {
             "```engine\n",
             "{\"cmd\":\"xp\",\"each\":140,\"reason\":\"День 98: допрос\"}\n",
             "{\"cmd\":\"scene\",\"advance\":\"2 ч\"}\n",
+            "{\"cmd\":\"combat\",\"start\":true,\"foes\":[{\"name\":\"Тень\"}]}\n",
             "```"
         );
         let turn = apply_directives(&mut s, reply);
         assert_eq!(turn.actions.len(), 1, "{:?}", turn.actions);
+        assert!(s.combat().is_none());
         assert!(
             turn.actions[0].ok && turn.actions[0].summary.contains("140"),
             "{:?}",
@@ -2132,6 +2139,24 @@ mod tests {
             "{:?}",
             s.engine_log()
         );
+    }
+
+    #[test]
+    fn out_of_game_fixes_a_fighter_status() {
+        let mut s = session();
+        let mag = dnd_engine::NewFighter { name: "Маг".into(), ..Default::default() };
+        s.start_combat(vec![mag], false, &[]).unwrap();
+        s.set_fighter("Маг", dnd_engine::FighterStatus::Down).unwrap();
+        let reply = concat!(
+            "((Верно, маг на ногах — исправляю. Это по вопросу вне игры. Если вопросов больше нет — продолжаем?))\n",
+            "```engine\n",
+            "{\"cmd\":\"combat\",\"set\":{\"name\":\"Маг\",\"status\":\"active\"}}\n",
+            "```"
+        );
+        let turn = apply_directives(&mut s, reply);
+        assert!(turn.actions.iter().all(|a| a.ok), "{:?}", turn.actions);
+        let mag = &s.combat().unwrap().fighters[0];
+        assert_eq!(mag.status, dnd_engine::FighterStatus::Active);
     }
 
     #[test]
