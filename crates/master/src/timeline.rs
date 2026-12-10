@@ -329,8 +329,12 @@ pub fn apply_turn_check(session: &mut Session, reply: &str) -> TurnFix {
     let (prose, now) = split_now(&prose);
     let prose = clean_reply(&prose);
     let actions = apply_repair(session, reply);
-    let rewrite =
-        prose.chars().count() >= REWRITE_MIN_CHARS && !prose.trim_start().starts_with("((");
+    // Переписанный ход с бросками и метками («[[Корвус: а1 → …]]») не берётся: его выражения
+    // уже разыграны в первом варианте, а второй раз их не разбирает никто — игрок видел сырые
+    // метки (0.12.0, тест на Sonnet). Остаётся первый вариант, команды проверки выполняются.
+    let rewrite = prose.chars().count() >= REWRITE_MIN_CHARS
+        && !prose.trim_start().starts_with("((")
+        && !prose.contains("[[");
     if rewrite && !now.is_empty() {
         session.set_scene_now(&now);
     }
@@ -446,5 +450,8 @@ mod tests {
         let fix = apply_turn_check(&mut s, &rewrite);
         assert!(fix.text.as_deref().unwrap().starts_with("Утро только разгорается"));
         assert_eq!(s.scene().now, "Двор, утро.");
+        // С бросками и метками — не берётся.
+        let rolled = format!("{} [[Корвус: а1 → Вор]] Удар.", "Ночь над собором. ".repeat(12));
+        assert!(apply_turn_check(&mut s, &rolled).text.is_none());
     }
 }
