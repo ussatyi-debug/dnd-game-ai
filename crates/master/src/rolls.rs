@@ -1182,6 +1182,13 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
             continue;
         }
         let parsed = label.map(parse_label);
+        // Лечение спутника пулом («[[2d4+5 > pc.nikis | лечение: Валерия]]») — хиты цели растут
+        // (0.12.0, тест на Sonnet: «Лечащее слово» Валерии ушло уроном — лежащему герою провал
+        // спасброска от смерти вместо 7 хитов).
+        let heal = label.is_some_and(|l| {
+            let head = fold(l.split(':').next().unwrap_or(""));
+            head.starts_with("лечен") || head.starts_with("исцел")
+        });
         // Атака бойца с готовыми атаками — только меткой (пак 0.12.0): пул дал бы второй исход.
         if let Some(actor) = parsed
             .as_ref()
@@ -1291,10 +1298,11 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
             session.note_combat_roll(l.kind, &l.actor, &target_name, value, &line);
             // Урон числом члену отряда — в лист (0.12.0, тест на Sonnet: «Огненный шар» мага —
             // [[25 > npc.brokk | урон: Огненный шар]], а хиты Брокка остались 124/124).
-            if l.kind == CombatRollKind::Damage && apply_damage && !hidden && value > 0 {
+            if (l.kind == CombatRollKind::Damage || heal) && apply_damage && !hidden && value > 0 {
                 if let Some(id) = target.and_then(|t| find_character(session, t).ok()) {
+                    let field = if heal { "heal" } else { "damage" };
                     commands.push(
-                        json!({ "cmd": "hp", "character": id, "damage": value, "roll": true })
+                        json!({ "cmd": "hp", "character": id, (field): value, "roll": true })
                             .to_string(),
                     );
                 }
@@ -1529,8 +1537,11 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
         // герою — объявление спасброска от смерти (0.11.3: «Брам качнулся… ваш ход», а он на 0).
         // Урон за попаданием по лежащему — провал уже записан при попадании.
         let member = member.filter(|id| !(damage && downed_hits.contains(id)));
+        // Цель-член отряда у броска без урона (лечение, спасбросок, проверка) хитов не теряет:
+        // урон — только подписью «урон» или без подписи.
+        let hurts = damage || label.is_none();
         let lands = match &member {
-            Some(_) if hidden || missed.is_some() || (!damage && !apply_damage) => false,
+            Some(_) if hidden || missed.is_some() || !hurts || (!damage && !apply_damage) => false,
             Some(_) if apply_damage => true,
             Some(_) => actor.as_deref().is_some_and(|a| session.attack_hit_on(&target_name, a)),
             None => false,
@@ -1556,9 +1567,19 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
             }
         }
         if let (Some(id), true, false, None) = (&member, apply_damage, hidden, &missed) {
-            commands.push(
-                json!({ "cmd": "hp", "character": id, "damage": total, "roll": true }).to_string(),
-            );
+            if heal {
+                if total > 0 {
+                    commands.push(
+                        json!({ "cmd": "hp", "character": id, "heal": total, "roll": true })
+                            .to_string(),
+                    );
+                }
+            } else if hurts {
+                commands.push(
+                    json!({ "cmd": "hp", "character": id, "damage": total, "roll": true })
+                        .to_string(),
+                );
+            }
         }
         // Двухшаговый ход: урон члену отряда после попадания того же атакующего движок
         // записывает сам (0.11.2: мастер написал «если достанет, урон 4», второй шаг не прислал
@@ -2046,6 +2067,27 @@ mod tests {
             "{}",
             turn.commands
         );
+    }
+
+    #[test]
+    fn pool_heal_on_a_member_heals_not_hurts() {
+        let mut s = session();
+        let max = s.character("pc.nikis").unwrap().hit_points.max;
+        s.change_hp("pc.nikis", dnd_engine::HpChange::Damage(max)).unwrap();
+        s.deal_dice_pool(4);
+        let turn = resolve_pool(
+            &mut s,
+            "Валерия шепчет слово: [[2d4+5 > pc.nikis | лечение: Валерия]]. Тепло.",
+            true,
+        );
+        assert!(!turn.text.contains("провал"), "{}", turn.text);
+        assert!(turn.commands.contains("\"heal\":"), "{}", turn.commands);
+        assert!(!turn.commands.contains("damage"), "{}", turn.commands);
+        // Спасбросок с целью-членом отряда — не урон.
+        let turn = resolve_pool(&mut s, "[[1d20+2 > npc.brokk | спасбросок ЛОВ: Брокк]]", true);
+        assert!(!turn.commands.contains("damage"), "{}", turn.commands);
+        let turn = resolve_pool(&mut s, "[[7 > npc.brokk | лечение: Валерия]]", true);
+        assert!(turn.commands.contains("\"heal\":7"), "{}", turn.commands);
     }
 
     #[test]
