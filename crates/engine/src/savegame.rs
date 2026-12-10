@@ -149,6 +149,9 @@ pub struct SaveData {
     /// за сутки).
     #[cfg_attr(feature = "serde", serde(default))]
     pub last_long_rest: Option<i64>,
+    /// Серия атак героя до броска урона (0.12.0).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub hero_series: Option<(String, Vec<(bool, String)>)>,
 }
 
 /// Итог загрузки.
@@ -359,6 +362,8 @@ impl Session {
         self.combat_xp_label = label;
         self.combat_xp_hint = xp;
         self.last_long_rest = save.last_long_rest;
+        // Возраст серии считается от загрузки: счётчик ходов мастера в сейв не идёт.
+        self.hero_series = save.hero_series.map(|(label, hits)| (self.master_turn, label, hits));
         self.tasks = save.tasks.into_iter().filter(|t| ids.contains(&t.character)).collect();
         self.chat_archive.clear();
         self.repair_links();
@@ -456,6 +461,7 @@ mod tests {
             recruits: state.recruits,
             unrewarded_battle: state.unrewarded_battle,
             last_long_rest: state.last_long_rest,
+            hero_series: state.hero_series,
         }
     }
 
@@ -778,5 +784,16 @@ mod tests {
         assert!(t.battle_unrewarded());
         assert_eq!(t.combat_xp_hint(), 25);
         assert!(t.combat_xp_label.contains("Бандит"), "{}", t.combat_xp_label);
+    }
+
+    #[test]
+    fn hero_series_survives_loading() {
+        let mut s = session();
+        s.master_turn = 7;
+        let hits = vec![(true, "Арбалетчик 1".to_string()), (false, "Арбалетчик 2".to_string())];
+        s.hero_series = Some((7, "атака: Палящий луч → Арбалетчик 1, 2".into(), hits));
+        let mut t = session();
+        t.load(round_trip(&s)).unwrap();
+        assert_eq!(t.hero_series_hits("урон: Палящий луч (5 круг)"), Some(vec![true, false]));
     }
 }

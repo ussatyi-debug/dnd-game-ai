@@ -219,6 +219,9 @@ pub struct SaveState {
     pub unrewarded_battle: Option<(String, u32)>,
     /// Начало последнего длительного отдыха в минутах игры (0.11.2).
     pub last_long_rest: Option<i64>,
+    /// Серия атак героя (лучи, Дополнительная атака) до броска урона: подпись атаки и попадания
+    /// с целями (0.12.0: после перезапуска урон «8d6» не раскладывался по лучам).
+    pub hero_series: Option<(String, Vec<(bool, String)>)>,
 }
 
 /// Заявка игрока этого хода — для проверки ответа мастера (25.11.2026). В сохранение не идёт.
@@ -1276,6 +1279,10 @@ impl Session {
                 .battle_unrewarded
                 .then(|| (self.combat_xp_label.clone(), self.combat_xp_hint)),
             last_long_rest: self.last_long_rest,
+            hero_series: self
+                .hero_series
+                .as_ref()
+                .map(|(_, label, hits)| (label.clone(), hits.clone())),
         }
     }
 }
