@@ -5,6 +5,7 @@
 // обращаться к другим сайтам — там мастера ведёт Claude, а эти модели работают в веб-версии,
 // открытой отдельной вкладкой, и в приложениях.
 
+import { devLog } from "./devlog";
 import type { AiSettingsView, ChatRole, ModelInfo, Provider } from "./engine";
 
 // Свой сервер — только в приложении: браузер не пускает запрос к чужому серверу без CORS.
@@ -309,6 +310,14 @@ export async function webAiGenerate(
     );
     const parts = (body.content as { type: string; text?: string }[]) ?? [];
     const text = parts.filter((p) => p.type === "text").map((p) => p.text ?? "").join("");
+    // Ответ оборван на середине (0.12.0, тест на Sonnet: ход кончился на «[[», и движок принял
+    // половину рассказа): такой ответ не применяем — игрок повторит ход.
+    const stop = String(body.stop_reason ?? "");
+    if (stop && stop !== "end_turn" && stop !== "stop_sequence") {
+      devLog.add("warning", `Claude: ответ оборван (stop_reason: ${stop})`, text.slice(-300));
+      if (stop === "refusal") throw new Error("Claude прервал ответ на середине — повторите ход");
+      if (stop === "max_tokens") throw new Error("Ответ Claude оборвался по лимиту длины — повторите ход");
+    }
     if (text.trim()) return text;
     throw new Error("Claude вернул пустой ответ");
   }

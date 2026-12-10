@@ -223,6 +223,11 @@ pub async fn generate(
             out.stop = next.stop;
         }
     }
+    // Оборван на середине отказом — половину рассказа не применяем (0.12.0, тест на Sonnet:
+    // ход кончился на «[[»).
+    if out.stop == "refusal" && !out.text.trim().is_empty() {
+        return Err("Claude прервал ответ на середине — повторите ход".into());
+    }
     let text = if out.text.trim().is_empty() {
         return Err(match out.stop.as_str() {
             "max_tokens" => "Ответ Claude оборвался по лимиту длины: модель потратила его на \
