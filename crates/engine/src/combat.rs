@@ -796,7 +796,10 @@ impl Session {
             let n = l.split_once(':').map_or(l, |(_, r)| r).split('→').next().unwrap_or("");
             fold(n.split('(').next().unwrap_or("").trim())
         };
-        (turn + 1 >= self.master_turn && !hits.is_empty() && name(label) == name(attack))
+        // Ход атаки и ещё два: между атакой и уроном бывает переспрос (0.12.0, тест на Sonnet:
+        // 12d6 за пять лучей — сначала прислано 10 кубов, мастер попросил заново, и урон ушёл
+        // одной цели — серия уже истекла).
+        (turn + 3 >= self.master_turn && !hits.is_empty() && name(label) == name(attack))
             .then_some(hits)
     }
 
@@ -2908,6 +2911,10 @@ mod tests {
         s.set_turn_ask(crate::session::TurnAsk { roll: Some(roll), ..Default::default() });
         s.apply_hero_roll().unwrap();
         assert_eq!(s.hero_series_hits("урон: Палящий луч (5 круг)"), Some(vec![false, false]));
+        // Переспрос между атакой и уроном — серия ещё жива.
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        assert!(s.hero_series_hits("урон: Палящий луч").is_some());
     }
 
     #[test]
