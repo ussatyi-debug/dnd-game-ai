@@ -667,13 +667,97 @@ impl Session {
     /// а у бойца с готовыми атаками нет ни метки, ни «ждёт». Строка для заявки повтора; `None` —
     /// повтор не нужен (ход оборвался на броске героя, все сходили).
     pub fn prepared_reask(&self, text: &str) -> Option<String> {
-        let silent = self.silent_after(text)?;
-        Some(format!(
-            "[ДВИЖОК: в прошлом варианте хода не сходили: {} — их атаки уже брошены в «[ГОТОВЫЕ \
+        let silent = self.silent_after(text).map(|silent| {
+            format!(
+                "[ДВИЖОК: в прошлом варианте хода не сходили: {} — их атаки уже брошены в «[ГОТОВЫЕ \
 АТАКИ]». Перепиши ход: каждый боец, чья очередь прошла, — метка [[Боец: аN → цель]] с исходом ровно \
 как в строке или [[Боец: ждёт]], если он не атакует.]",
-            silent.join(", ")
-        ))
+                silent.join(", ")
+            )
+        });
+        let order = self.order_mismatch(text).map(|order| {
+            format!(
+                "[ДВИЖОК: в прошлом варианте хода бойцы ходили не по инициативе — очерёдность: {}. \
+Перепиши ход в этом порядке; исходы меток те же.]",
+                order.join(", ")
+            )
+        });
+        match (silent, order) {
+            (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// Бойцы с готовыми атаками действовали в рассказе не в порядке инициативы (0.12.0, тест на
+    /// Sonnet: во втором раунде Гюнтер и ветераны ходили не в той очерёдности, что в первом).
+    /// Порядок хода мастера — от героя по кругу: сначала те, кто ниже героя, затем те, кто выше.
+    /// Переспрос — только при сильном расхождении: из трёх и больше бойцов не на своём месте
+    /// хотя бы две пары и не меньше трети пар. Возвращает верную очерёдность.
+    fn order_mismatch(&self, text: &str) -> Option<Vec<String>> {
+        let prepared = self.prepared.as_ref()?;
+        self.combat.as_ref()?;
+        if self.expected_roll.as_ref().is_some_and(|e| !fold(&e.what).contains("смерт")) {
+            return None;
+        }
+        let order = self.initiative_order();
+        let hero = self.party.iter().find(|c| c.kind == CharacterKind::Player)?;
+        let init = |name: &str| {
+            let key = fold(name);
+            order
+                .iter()
+                .find(|(n, _)| fold(n) == key)
+                .or_else(|| order.iter().find(|(n, _)| same_name(n, &key)))
+                .map(|(_, v)| *v)
+        };
+        let hero_init = init(&hero.name)?;
+        // Бойцы в порядке первой метки атаки (не «ждёт»).
+        let mut acted: Vec<(String, (u8, i64))> = Vec::new();
+        let mut rest = text;
+        while let Some(at) = rest.find("[[") {
+            let after = &rest[at + 2..];
+            let Some(end) = after.find("]]") else { break };
+            let inner = &after[..end];
+            rest = &after[end + 2..];
+            let Some((head, tail)) = inner.split_once(':') else { continue };
+            if head.contains('|') || head.contains('>') || fold(tail).trim_start().starts_with("жд")
+            {
+                continue;
+            }
+            let key = fold(head.trim());
+            let Some(f) = prepared
+                .fighters
+                .iter()
+                .find(|f| fold(&f.name) == key)
+                .or_else(|| prepared.fighters.iter().find(|f| same_name(&f.name, &key)))
+            else {
+                continue;
+            };
+            if acted.iter().any(|(n, _)| *n == f.name) {
+                continue;
+            }
+            let Some(v) = init(&f.name) else { continue };
+            // По кругу от героя: ниже героя — в этом раунде, выше — в следующем.
+            let place = (u8::from(v >= hero_init), -v);
+            acted.push((f.name.clone(), place));
+        }
+        let n = acted.len();
+        if n < 3 {
+            return None;
+        }
+        let mut inversions = 0;
+        for i in 0..n {
+            for j in i + 1..n {
+                if acted[i].1 > acted[j].1 {
+                    inversions += 1;
+                }
+            }
+        }
+        let pairs = n * (n - 1) / 2;
+        if inversions < 2 || inversions * 3 < pairs {
+            return None;
+        }
+        acted.sort_by_key(|(_, place)| *place);
+        Some(acted.into_iter().map(|(name, _)| name).collect())
     }
 
     /// После единственного переспроса бойцы всё ещё не сходили (решение владельца 10.12.2026,
@@ -960,6 +1044,37 @@ mod tests {
         s.prepare_attacks();
         let hit = s.resolve_prepared("Кто-то без атак: ждёт").unwrap().unwrap();
         assert!(hit.text.is_empty());
+    }
+
+    #[test]
+    fn turn_out_of_initiative_order_is_reasked() {
+        let mut s = session();
+        s.start_combat(
+            vec![troll(), NewFighter { name: "Тролль 2".into(), ..troll() }],
+            false,
+            &[],
+        )
+        .unwrap();
+        let hero = s.party().iter().find(|c| c.kind == CharacterKind::Player).unwrap().name.clone();
+        let corvus = s.party().iter().find(|c| c.id == "npc.corvus").unwrap().name.clone();
+        s.note_initiative(&hero, 15);
+        s.note_initiative("Тролль", 18);
+        s.note_initiative("Тролль 2", 9);
+        s.note_initiative(&corvus, 4);
+        s.combat.as_mut().unwrap().opened_turn = 0;
+        s.master_turn = 5;
+        s.prepare_attacks();
+        s.prepared.as_mut().unwrap().turn = 5;
+        // По кругу от героя: Тролль 2 (9), Корвус (4), Тролль (18).
+        let right = "[[Тролль 2: а1 → Никис]] [[Корвус: а1 → Тролль 2]] [[Тролль: а1 → Корвус]]";
+        assert_eq!(s.order_mismatch(right), None);
+        let wrong = "[[Тролль: а1 → Корвус]] [[Корвус: а1 → Тролль 2]] [[Тролль 2: а1 → Никис]]";
+        let order = s.order_mismatch(wrong).unwrap();
+        assert_eq!(order, vec!["Тролль 2".to_string(), corvus.clone(), "Тролль".into()]);
+        // Одна пара не на месте — не переспрашиваем.
+        let swap = "[[Корвус: а1 → Тролль 2]] [[Тролль 2: а1 → Никис]] [[Тролль: а1 → Корвус]]";
+        assert_eq!(s.order_mismatch(swap), None);
+        let _ = hero;
     }
 
     #[test]
