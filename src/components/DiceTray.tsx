@@ -53,11 +53,15 @@ export default function DiceTray({ enabled, lucky, onRoll, onLuckyChange, onSend
   const [step, setStep] = useState(0);
   const current = queue[step];
   const queueDoneRef = useRef(false);
+  /** Брошенные группы очереди: «В чат» — все заходы одной строкой, когда очередь добросили
+   *  (решение владельца 10.12.2026: 12d6 в два захода — первый уходил в чат один). */
+  const [parts, setParts] = useState<RollResult[]>([]);
   // Новая очередь от мастера: лоток набирает первую группу.
   useEffect(() => {
     setStep(0);
     const first = queue[0];
     if (first) {
+      setParts([]);
       setDie(first.die);
       setCount(first.count);
     } else if (queueDoneRef.current) {
@@ -66,6 +70,7 @@ export default function DiceTray({ enabled, lucky, onRoll, onLuckyChange, onSend
     } else {
       // Мастер ответил без новой просьбы — лоток снова 1 × d20: кубы прошлой просьбы (1d8
       // урона) не путают следующий бросок (0.11.2: спасбросок от смерти брошен d6).
+      setParts([]);
       setDie("d20");
       setCount(1);
     }
@@ -140,7 +145,13 @@ export default function DiceTray({ enabled, lucky, onRoll, onLuckyChange, onSend
       const entry = { die, values, total: result.total };
       setLast(entry);
       onRoll(entry);
-      if (current && current.die === die && current.count === count) nextInQueue();
+      if (current && current.die === die && current.count === count) {
+        setParts((p) => [...p, entry]);
+        nextInQueue();
+      } else {
+        // Бросок вне очереди — прежние заходы в чат уже не идут.
+        setParts([]);
+      }
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -166,6 +177,7 @@ export default function DiceTray({ enabled, lucky, onRoll, onLuckyChange, onSend
         luckySecond: result.value,
       };
       setLast(entry);
+      setParts((p) => (p.length > 0 ? [...p.slice(0, -1), entry] : p));
       onRoll(entry);
     } catch (e) {
       setError(errorText(e));
@@ -187,6 +199,7 @@ export default function DiceTray({ enabled, lucky, onRoll, onLuckyChange, onSend
       const kept = mode === "adv" ? Math.max(first, second) : Math.min(first, second);
       const entry = { die: "d20" as const, values: [kept], total: kept, pairMode: mode, pairFrom: first, pairSecond: second };
       setLast(entry);
+      setParts((p) => (p.length > 0 ? [...p.slice(0, -1), entry] : p));
       onRoll(entry);
     } catch (e) {
       setError(errorText(e));
@@ -202,6 +215,9 @@ export default function DiceTray({ enabled, lucky, onRoll, onLuckyChange, onSend
     last.luckyFrom === undefined &&
     last.pairMode === undefined;
   const luckyLeft = lucky?.current ?? 0;
+  // Очередь добросили в несколько групп — в чат все сразу.
+  const sendText =
+    !current && parts.length > 1 ? parts.map(rollCopyText).join(" ") : last ? rollCopyText(last) : "";
 
   return (
     <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-edge bg-panel">
@@ -237,14 +253,21 @@ export default function DiceTray({ enabled, lucky, onRoll, onLuckyChange, onSend
               <div className="font-mono text-xl break-words">{rollDetail(last)}</div>
             </div>
             <div className="flex shrink-0 gap-1.5">
-              <CopyButton text={rollCopyText(last)} />
-              <button
-                type="button"
-                onClick={() => onSendToChat(rollCopyText(last))}
-                className="rounded-md border border-edge px-2 py-1 text-xs text-muted hover:border-gold hover:text-parchment"
-              >
-                В чат
-              </button>
+              <CopyButton text={sendText} />
+              {current && parts.length > 0 ? (
+                <span className="self-center text-xs text-gold">дальше: заход {step + 1} из {queue.length}</span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSendToChat(sendText);
+                    setParts([]);
+                  }}
+                  className="rounded-md border border-edge px-2 py-1 text-xs text-muted hover:border-gold hover:text-parchment"
+                >
+                  В чат
+                </button>
+              )}
             </div>
           </div>
         )}
