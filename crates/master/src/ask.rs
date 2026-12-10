@@ -652,8 +652,11 @@ pub fn prepare(session: &Session, player_text: &str) -> (TurnAsk, String) {
                 .iter()
                 .filter_map(|f| {
                     let (base, n) = f.name.trim().rsplit_once(' ')?;
-                    // Основа без окончания: «Гуль» → «гул» (в заявке — «Гуля», «Гулю»).
+                    // Основа без окончания: «Гуль» → «гул» (в заявке — «Гуля», «Гулю»). Слово
+                    // перед номером — последнее в имени: «Охранник во дворе 2» → «двор» (0.12.0,
+                    // тест на Sonnet: «два — в Охранника во дворе 2» — «2» сочтено броском).
                     let base = fold(base);
+                    let base = base.rsplit(' ').next().unwrap_or(&base).to_string();
                     let stem = base
                         .trim_end_matches(['ь', 'ъ', 'а', 'я', 'о', 'е', 'и', 'ы', 'у', 'ю', 'й']);
                     let stem: String = stem.chars().take(4).collect();
@@ -1170,6 +1173,13 @@ mod tests {
         // Бросок рядом с номером бойца — по-прежнему бросок.
         declare(&mut s, json!({"cmd":"expect_roll","what":"Внимательность"}));
         assert_eq!(read(&s, "смотрю на Гуля 2: 15").roll.unwrap().dice, vec![15]);
+        // Имя из нескольких слов — номер за последним словом.
+        s.end_combat("", None).unwrap();
+        s.start_combat(vec![foe("Охранник во дворе 1"), foe("Охранник во дворе 2")], false, &[])
+            .unwrap();
+        let (ask, text) = prepare(&s, "Заряд: один луч в стража, два — в Охранника во дворе 2.");
+        assert!(ask.roll.is_none());
+        assert!(!text.contains("ЧИСЛА В ЗАЯВКЕ: 2"), "{text}");
     }
 
     #[test]
