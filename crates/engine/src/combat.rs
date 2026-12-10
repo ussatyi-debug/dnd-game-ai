@@ -674,10 +674,21 @@ impl Session {
                     let text =
                         format!("Атака {hero} по цели {t}: {total} против КД {ac} — {outcome}{die}");
                     self.note_attack_outcome(&hero, t, hit, &text);
+                    // Одна атака из нескольких за действие (0.12.0, тест на Sonnet: мастер
+                    // забыл вторую атаку воина 5 уровня и отдал ход противникам).
+                    let per_action = self.hero_weapon_attacks(&hero_id, &roll.label);
+                    let note = if per_action > 1 {
+                        format!(
+                            " [у героя {per_action} атаки за действие (Дополнительная атака): \
+если остальные ещё не брошены — спроси их, прежде чем ходят другие]"
+                        )
+                    } else {
+                        String::new()
+                    };
                     let mark = crit_mark(natural.unwrap_or(0), crit, source.as_deref());
                     shown = Some(format!("атака: {hero} → {t} — {total} ({outcome}{mark})"));
                     if !hit {
-                        return Some(format!("{text}: урон не бросается"));
+                        return Some(format!("{text}: урон не бросается{note}"));
                     }
                     // Урон без куба (безоружный удар: 1 + СИЛ) движок списывает сам (0.11.2).
                     let fixed = self.hero_fixed_damage(&roll.label);
@@ -691,11 +702,11 @@ impl Session {
                                 s.push_str(&format!("; урон {n}"));
                             }
                             format!(
-                                "{text}; урон {n} (без куба) записан движком: {} — урон не проси и не присылай",
+                                "{text}; урон {n} (без куба) записан движком: {} — урон не проси и не присылай{note}",
                                 report.unwrap_or_else(|| format!("{t}: урон {n}"))
                             )
                         }
-                        None => text,
+                        None => format!("{text}{note}"),
                     })
                 })
             } else {
@@ -1293,6 +1304,23 @@ impl Session {
             None => crate::spells::all_spells().iter().any(|s| named(s.name)),
         };
         c.crit_threshold(spell)
+    }
+
+    /// Атак за действие у героя для оружейной атаки `label` (Дополнительная атака); заклинание
+    /// или неизвестная атака — 1.
+    fn hero_weapon_attacks(&self, hero_id: &str, label: &str) -> usize {
+        let Ok(c) = self.character(hero_id) else { return 1 };
+        let name = label.split_once(':').map_or(label, |(_, rest)| rest);
+        let name = fold(name.split('→').next().unwrap_or(name).trim());
+        let named = |n: &str| {
+            let n = fold(n);
+            !n.is_empty() && name.starts_with(&n)
+        };
+        let Some(a) = c.profile.attacks.iter().find(|a| named(&a.name)) else { return 1 };
+        if a.caster_id.is_some() {
+            return 1;
+        }
+        crate::prepared::companion_attacks_per_turn(c, std::slice::from_ref(&a.notes))
     }
 
     /// Последняя атака героя (этот или прошлый ход мастера) была не критом: удвоенные кубы урона

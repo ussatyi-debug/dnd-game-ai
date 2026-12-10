@@ -100,7 +100,10 @@ fn split_damage(text: &str) -> (String, i32) {
 
 /// Атак за действие у спутника: «2 атаки за действие» в атаке листа, иначе по классу 2024
 /// (Дополнительная атака с 5 уровня; у воина 11 — три, 20 — четыре).
-fn companion_attacks_per_turn(c: &crate::character::Character, notes: &[String]) -> usize {
+pub(crate) fn companion_attacks_per_turn(
+    c: &crate::character::Character,
+    notes: &[String],
+) -> usize {
     for n in notes {
         let lower = n.to_lowercase();
         if let Some(pos) = lower.find(" атак") {
