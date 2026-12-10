@@ -8,6 +8,7 @@ use crate::inventory::{InventoryView, NewItem};
 use crate::knowledge::{CustomCard, KbOverride, MasterNote, NoteKind};
 use crate::profile::SheetDetails;
 use crate::resource::{ResourcePool, RestKind};
+use crate::rng::DiceRng;
 use crate::session::{Mood, Scene, Session};
 use crate::sheet_edits::SheetProposal;
 use crate::treasury::{Asset, AssetKind, Copper, EntrySource, Location, NewEntry, Treasury};
@@ -1399,6 +1400,15 @@ impl Session {
         } else {
             self.log(format!("{label}: восстановлено ресурсов — {restored}{hp}"));
         }
+        if kind == RestKind::Short {
+            self.hit_dice_offer_turn = Some(self.master_turn);
+            let list = self.hit_dice_candidates();
+            if !list.is_empty() {
+                self.log(format!("Кости хитов спутников — спросить игрока: {}", list.join("; ")));
+            }
+        } else {
+            self.hit_dice_offer_turn = None;
+        }
         // Короткий отдых — час (0.11.2: Haiku отдыхал час в караульной, а часы стояли на 11:20).
         // Мастер в этом ходу уже двигал время — не трогаем.
         if kind == RestKind::Short && self.turns_since_time > 0 && self.scene.time.is_some() {
@@ -1522,6 +1532,79 @@ impl Session {
 
     /// Члены отряда на 0 хитов вне боя (0.12.0, тест: бой закрылся, Валерия осталась на 0, а
     /// мастер рассказал, что она «медленно поднимается»): строка мастеру в «[СЦЕНА]».
+    /// Раненые спутники рядом с героем, у которых есть кости хитов: «Гюнтер — хиты 71/104,
+    /// кости 10/10 d10».
+    fn hit_dice_candidates(&self) -> Vec<String> {
+        self.party
+            .iter()
+            .filter(|c| c.kind == crate::character::CharacterKind::Companion)
+            .filter(|c| c.hit_points.current > 0 && c.hit_points.current < c.hit_points.max)
+            .filter(|c| self.same_place(&c.location, &self.scene.location))
+            .filter(|c| c.profile.hit_dice.iter().any(|d| d.current > 0))
+            .map(|c| {
+                let dice = c
+                    .profile
+                    .hit_dice
+                    .iter()
+                    .map(|d| format!("{}/{} d{}", d.current, d.total, d.die))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(
+                    "{} ({}) — хиты {}/{}, кости {dice}",
+                    c.name, c.id, c.hit_points.current, c.hit_points.max
+                )
+            })
+            .collect()
+    }
+
+    /// Короткий отдых только что был: мастеру — спросить игрока, сколько костей хитов тратят
+    /// раненые спутники (решение владельца 10.12.2026: «спрашивать игрока»). Строка живёт ход
+    /// отдыха и следующий.
+    pub fn hit_dice_offer_lines(&self) -> Vec<String> {
+        let Some(turn) = self.hit_dice_offer_turn else { return Vec::new() };
+        if turn + 1 < self.master_turn || self.combat.is_some() {
+            return Vec::new();
+        }
+        let list = self.hit_dice_candidates();
+        if list.is_empty() {
+            return Vec::new();
+        }
+        vec![format!(
+            "Короткий отдых: раненые спутники могут потратить кости хитов — спроси игрока, кто \
+сколько тратит, затем {{\"cmd\":\"hit_dice\",\"character\":\"npc.…\",\"count\":N}} (бросит \
+движок): {}",
+            list.join("; ")
+        )]
+    }
+
+    /// Спутник тратит кости хитов на коротком отдыхе: кубы бросает движок, к каждому — модификатор
+    /// ТЕЛ (не меньше 0).
+    pub fn spend_companion_hit_dice(
+        &mut self,
+        id: &str,
+        count: u32,
+    ) -> Result<String, EngineError> {
+        let c = self.character(id)?;
+        let name = c.name.clone();
+        let con = c.abilities.modifier(crate::Ability::Constitution);
+        let die = c
+            .profile
+            .hit_dice
+            .iter()
+            .find(|d| d.current > 0)
+            .map(|d| d.die)
+            .ok_or_else(|| EngineError::Combat(format!("у {name} не осталось костей хитов")))?;
+        let have =
+            c.profile.hit_dice.iter().filter(|d| d.die == die).map(|d| d.current).sum::<u32>();
+        let count = count.clamp(1, have.max(1));
+        let rolls: Vec<u32> = (0..count).map(|_| self.rng.roll_die(die)).collect();
+        let total: i64 = rolls.iter().map(|r| (i64::from(*r) + i64::from(con)).max(0)).sum();
+        let line = self.spend_hit_die(id, die, count, total)?;
+        let dice = rolls.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
+        let line = format!("{line} (кубы движка {count}d{die}: {dice}, ТЕЛ {con:+} к каждому)");
+        Ok(line)
+    }
+
     pub fn downed_lines(&self) -> Vec<String> {
         if self.combat.is_some() {
             return Vec::new();
@@ -1886,6 +1969,24 @@ mod tests {
         s.undo_master_turn().unwrap();
         assert_eq!(s.expected_roll(), Some(&roll));
         assert_eq!(s.master_turn + 1, turn);
+    }
+
+    #[test]
+    fn short_rest_offers_companion_hit_dice() {
+        let mut s = session();
+        let here = s.scene.location.clone();
+        s.move_character("npc.gunther", &here).unwrap();
+        s.change_hp("npc.gunther", HpChange::Damage(30)).unwrap();
+        s.master_rest(RestKind::Short);
+        let offer = s.hit_dice_offer_lines().join("\n");
+        assert!(offer.contains("npc.gunther") && offer.contains("спроси игрока"), "{offer}");
+        let before = s.character("npc.gunther").unwrap().hit_points.current;
+        let line = s.spend_companion_hit_dice("npc.gunther", 2).unwrap();
+        assert!(line.contains("кубы движка 2d10"), "{line}");
+        assert!(s.character("npc.gunther").unwrap().hit_points.current > before);
+        // Через ход строка уходит.
+        s.master_turn += 2;
+        assert!(s.hit_dice_offer_lines().is_empty());
     }
 
     #[test]

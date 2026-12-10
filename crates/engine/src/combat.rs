@@ -340,6 +340,10 @@ pub struct Combat {
     /// названной цели (0.11.2: урон «Священного пламени» ушёл тому, кого бил «Духовным оружием»).
     #[cfg_attr(feature = "serde", serde(default))]
     pub last_foe_save: Option<(String, u64)>,
+    /// Спасброски противников последних ходов: (имя, итог, ход мастера) — урон заклинания героя
+    /// по площади всем, кто бросал (решение владельца 10.12.2026: один бросок — на всех).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub foe_saves: Vec<(String, i64, u64)>,
     /// Ход мастера, в котором бой открыт (0.12.0): в первом раунде до героя ходят только те, чья
     /// инициатива выше.
     #[cfg_attr(feature = "serde", serde(default))]
@@ -543,7 +547,9 @@ impl Session {
         let note = if label.starts_with("кость хит") {
             // Кости хитов (0.11.2): сколько кубов брошено, столько и тратится (0.11.3), хиты растут
             // на итог.
-            let count = u32::try_from(roll.each.len()).unwrap_or(1).max(1);
+            // «2d8: 6 + 8 = 14» — кубов два, хоть разбивки по попаданиям и нет (0.12.0, тест:
+            // брошено две кости, потрачена одна).
+            let count = u32::try_from(roll.each.len().max(roll.dice.len())).unwrap_or(1).max(1);
             Some(match self.spend_hit_die(&hero_id, 0, count, total) {
                 Ok(line) => {
                     healed = Some((hero_id.clone(), u32::try_from(total.max(0)).unwrap_or(0)));
@@ -653,11 +659,48 @@ impl Session {
                 let since = self.master_turn.saturating_sub(1);
                 let missed =
                     target.as_deref().and_then(|t| self.attacks_missed_since(t, &hero, since));
+                let area = self.area_save_targets(named.as_deref().unwrap_or(""), &hero_id);
                 match target {
                     Some(_) if missed.is_some() => Some(format!(
                         "Урон {hero} не записан: {} — урона нет",
                         missed.unwrap_or_default()
                     )),
+                    // Заклинание по площади: один бросок — всем, кто бросал спасбросок (провал —
+                    // полный урон, успех — половина; заговор при успехе — без урона).
+                    Some(_) if area.len() >= 2 => {
+                        let leveled = label.contains("круг");
+                        let mut parts = Vec::new();
+                        let mut reports = Vec::new();
+                        for (t, saved) in &area {
+                            let dealt = match (saved, leveled) {
+                                (false, _) => total,
+                                (true, true) => total / 2,
+                                (true, false) => 0,
+                            };
+                            let mark = if *saved { " (спасбросок — половина)" } else { "" };
+                            let mark = if *saved && !leveled { " (спасбросок — без урона)" } else { mark };
+                            parts.push(format!("{t} — {dealt}{mark}"));
+                            if dealt > 0 {
+                                let l = format!("{line} → {t}: {dealt}");
+                                if let Some(r) =
+                                    self.note_combat_roll(CombatRollKind::Damage, &hero, t, dealt, &l)
+                                {
+                                    reports.push(r);
+                                }
+                            }
+                        }
+                        damage = area.first().map(|(t, _)| (t.clone(), total));
+                        shown = Some(format!("урон: {hero} → {}", parts.join(", ")));
+                        self.hero_series = None;
+                        if let Some(c) = self.combat.as_mut() {
+                            c.foe_saves.clear();
+                        }
+                        Some(format!(
+                            "Урон {hero} по площади записан движком всем, кто бросал спасбросок: {} — урон по этим целям не присылай{}",
+                            parts.join(", "),
+                            if reports.is_empty() { String::new() } else { format!(" ({})", reports.join("; ")) }
+                        ))
+                    }
                     Some(t) => {
                         let report =
                             self.note_combat_roll(CombatRollKind::Damage, &hero, &t, total, &line);
@@ -705,6 +748,37 @@ impl Session {
         };
         (turn + 1 >= self.master_turn && !hits.is_empty() && name(label) == name(attack))
             .then(|| hits.clone())
+    }
+
+    /// Цели урона заклинания героя по площади: противники в строю, бросившие спасбросок в этом
+    /// или прошлом ходу мастера, и прошли ли они его (против КС заклинаний героя). Названная цель
+    /// должна быть среди них; иначе — пусто (урон по одной цели).
+    fn area_save_targets(&self, named: &str, hero_id: &str) -> Vec<(String, bool)> {
+        let Some(combat) = self.combat.as_ref() else { return Vec::new() };
+        let dc = self
+            .party
+            .iter()
+            .find(|c| c.id == hero_id)
+            .and_then(|c| {
+                let sc = c.spellcasting.as_ref()?;
+                sc.casters.iter().map(|k| c.caster_numbers(k).0).max()
+            })
+            .unwrap_or(i32::MAX);
+        let out: Vec<(String, bool)> = combat
+            .foe_saves
+            .iter()
+            .filter(|(_, _, t)| t + 1 >= self.master_turn)
+            .filter_map(|(n, total, _)| {
+                let i = combat.find(n)?;
+                let f = &combat.fighters[i];
+                (f.status == FighterStatus::Active)
+                    .then(|| (f.name.clone(), *total >= i64::from(dc)))
+            })
+            .collect();
+        if !named.trim().is_empty() && !out.iter().any(|(n, _)| fold(n) == fold(named)) {
+            return Vec::new();
+        }
+        out
     }
 
     /// Цель героя: названная; для урона — противник, бросивший спасбросок в этом или прошлом
@@ -1612,12 +1686,16 @@ impl Session {
         if kind == CombatRollKind::Save {
             if let Some(i) = combat.find(actor) {
                 if combat.fighters[i].side == Side::Foe {
-                    combat.last_foe_save = Some((combat.fighters[i].name.clone(), turn));
+                    let name = combat.fighters[i].name.clone();
+                    combat.last_foe_save = Some((name.clone(), turn));
+                    combat.foe_saves.retain(|(n, _, t)| *n != name && t + 1 >= turn);
+                    combat.foe_saves.push((name, total, turn));
                 }
             }
         }
         if kind == CombatRollKind::Attack && hero_acts {
             combat.last_foe_save = None;
+            combat.foe_saves.clear();
         }
         let mut report = None;
         let target = match (kind, target.trim()) {
@@ -2407,6 +2485,26 @@ mod tests {
         s.commit_master_turn(s.checkpoint(), Vec::new());
         let note = s.apply_hero_roll().unwrap();
         assert!(note.contains("Вор"), "{note}");
+    }
+
+    #[test]
+    fn area_spell_damage_goes_to_everyone_who_saved() {
+        let mut s = session();
+        s.start_combat(vec![foe("Бандит", 50), foe("Вор", 50)], false, &[]).unwrap();
+        // КС заклинаний Никиса — 17: бандит провалил, вор прошёл.
+        s.note_combat_roll(CombatRollKind::Save, "Бандит", "", 7, "спасбросок ЛОВ: Бандит — 7");
+        s.note_combat_roll(CombatRollKind::Save, "Вор", "", 19, "спасбросок ЛОВ: Вор — 19");
+        hero_roll(&mut s, "урон: Огненный шар (5 круг) → Бандит", false, 21, 0);
+        let note = s.apply_hero_roll().unwrap();
+        assert!(note.contains("по площади"), "{note}");
+        let hp = |s: &Session, n: &str| {
+            let c = s.combat().unwrap();
+            c.fighters[c.find(n).unwrap()].hp_left()
+        };
+        assert_eq!(hp(&s, "Бандит"), Some(29));
+        assert_eq!(hp(&s, "Вор"), Some(40));
+        let shown = s.hero_roll_shown().unwrap();
+        assert!(shown.contains("Бандит — 21") && shown.contains("Вор — 10"), "{shown}");
     }
 
     #[test]

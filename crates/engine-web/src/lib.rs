@@ -57,6 +57,10 @@ pub enum Request {
     PreparedReask {
         text: String,
     },
+    /// После переспроса бойцы всё ещё не сходили (0.12.0): спутник бьёт сам, противник выжидает.
+    PreparedFill {
+        text: String,
+    },
     /// Ход для истории мастера (H1, 0.11.3): ответ модели с тегами пула, без блоков команд и
     /// «СЕЙЧАС». Состояние не меняет.
     MasterHistoryText {
@@ -540,6 +544,7 @@ fn dispatch(session: &mut Session, request: Request) -> Result<Value, String> {
         Request::MasterTurnCheck { text } => to_value(dnd_master::turn_check(session, &text)),
         Request::MasterHistoryText { text } => to_value(dnd_master::narration_parts(&text).0),
         Request::PreparedReask { text } => to_value(session.prepared_reask(&text)),
+        Request::PreparedFill { text } => to_value(session.prepared_fill(&text)),
         Request::MasterApplyTurnCheck { text } => {
             to_value(dnd_master::apply_turn_check(session, &text))
         }

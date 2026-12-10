@@ -1136,6 +1136,13 @@ fn run(session: &mut Session, cmd: &Value) -> Result<String, String> {
             engine(session.change_hp(&character, change))?;
             Ok(last_log(session))
         }
+        // Кости хитов спутника на коротком отдыхе (0.12.0): сколько — решает игрок, кубы бросает
+        // движок.
+        "hit_dice" => {
+            let count = int_field(cmd, "count").unwrap_or(1).clamp(1, 20);
+            let count = u32::try_from(count).unwrap_or(1);
+            session.spend_companion_hit_dice(&character, count).map_err(|e| e.to_string())
+        }
         "resource" => {
             let delta = int_field(cmd, "delta").ok_or("нет поля «delta»")?;
             let delta = i32::try_from(delta).map_err(|_| format!("неверное «delta» {delta}"))?;
@@ -1865,6 +1872,23 @@ mod tests {
             "((Бросок 7 записан.))\n\nЭто по вопросу вне игры. Если вопросов больше нет, продолжаем?"
         ));
         assert!(!out_of_game_reply("((Шёпот.)) Стражник поворачивается к вам и долго смотрит."));
+    }
+
+    #[test]
+    fn companion_spends_hit_dice_by_command() {
+        let mut s = session();
+        s.change_hp("npc.gunther", HpChange::Damage(40)).unwrap();
+        let before = s.character("npc.gunther").unwrap().hit_points.current;
+        let turn = apply_directives(
+            &mut s,
+            "Гюнтер перевязывает раны.\n```engine\n{\"cmd\":\"hit_dice\",\"character\":\"npc.gunther\",\"count\":2}\n```",
+        );
+        assert!(turn.actions.iter().all(|a| a.ok), "{:?}", turn.actions);
+        let g = s.character("npc.gunther").unwrap();
+        assert!(g.hit_points.current > before);
+        let left: u32 = g.profile.hit_dice.iter().map(|d| d.current).sum();
+        let total: u32 = g.profile.hit_dice.iter().map(|d| d.total).sum();
+        assert_eq!(left + 2, total);
     }
 
     #[test]

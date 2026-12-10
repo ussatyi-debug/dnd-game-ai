@@ -859,6 +859,13 @@ fn ai_select_model(
     Ok(settings.view())
 }
 
+/// После переспроса бойцы всё ещё не сходили (решение владельца 10.12.2026): спутник бьёт сам,
+/// противник выжидает. Строки — в конец рассказа.
+#[tauri::command]
+fn prepared_fill(text: String, state: State<'_, SessionState>) -> Result<Vec<String>, String> {
+    Ok(lock(&state)?.prepared_fill(&text))
+}
+
 /// Бойцы с готовыми атаками, не сходившие в ходе мастера (пак 0.12.0): строка для повтора хода.
 #[tauri::command]
 fn prepared_reask(text: String, state: State<'_, SessionState>) -> Result<Option<String>, String> {
@@ -1313,6 +1320,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             roll_expression,
             prepared_reask,
+            prepared_fill,
             chat_archive,
             master_update_apply,
             exit_app,

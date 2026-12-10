@@ -435,6 +435,8 @@ pub struct Session {
     pub(crate) turn_start: Option<crate::master_ops::Checkpoint>,
     /// Следы хода к его началу (для отмены хода, 0.12.0).
     pub(crate) turn_start_snapshot: TurnStart,
+    /// Ход мастера с коротким отдыхом: спросить игрока о костях хитов спутников (0.12.0).
+    pub(crate) hit_dice_offer_turn: Option<u64>,
     /// Бросок героя, уже внесённый в бой в этом ходу мастера (номер хода, ключ броска, строка
     /// для мастера, урон по цели) — повтор запроса после сбоя связи не вносит его второй раз.
     pub(crate) hero_roll_applied: Option<HeroRollApplied>,
@@ -646,6 +648,7 @@ impl Session {
             hero_series: None,
             turn_others_acted: false,
             death_save_due: true,
+            hit_dice_offer_turn: None,
             prepared: None,
             last_long_rest: None,
             pool_damage: Vec::new(),

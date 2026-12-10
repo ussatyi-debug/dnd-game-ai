@@ -666,6 +666,67 @@ impl Session {
     /// а у бойца с готовыми атаками нет ни метки, ни «ждёт». Строка для заявки повтора; `None` —
     /// повтор не нужен (ход оборвался на броске героя, все сходили).
     pub fn prepared_reask(&self, text: &str) -> Option<String> {
+        let silent = self.silent_after(text)?;
+        Some(format!(
+            "[ДВИЖОК: в прошлом варианте хода не сходили: {} — их атаки уже брошены в «[ГОТОВЫЕ \
+АТАКИ]». Перепиши ход: каждый боец, чья очередь прошла, — метка [[Боец: аN → цель]] с исходом ровно \
+как в строке или [[Боец: ждёт]], если он не атакует.]",
+            silent.join(", ")
+        ))
+    }
+
+    /// После единственного переспроса бойцы всё ещё не сходили (решение владельца 10.12.2026,
+    /// «смешанный»): спутник бьёт сам — все свои готовые атаки по самому раненому противнику в
+    /// строю; противник выжидает. Строки — в конец рассказа; ход мастера дописывается, отмена
+    /// снимает и их.
+    pub fn prepared_fill(&mut self, text: &str) -> Vec<String> {
+        let Some(silent) = self.silent_after(text) else { return Vec::new() };
+        let before = self.checkpoint();
+        let mut out = Vec::new();
+        for name in silent {
+            let party = self
+                .combat
+                .as_ref()
+                .is_some_and(|c| c.find(&name).is_some_and(|i| c.fighters[i].side == Side::Party));
+            let slots = self
+                .prepared
+                .as_ref()
+                .and_then(|p| p.fighters.iter().find(|f| fold(&f.name) == fold(&name)))
+                .map_or(0, |f| f.slots.len());
+            if !party {
+                let _ = self.resolve_prepared(&format!("{name}: ждёт"));
+                out.push(format!("{name} выжидает — ход пропущен"));
+                continue;
+            }
+            for n in 1..=slots {
+                let Some(target) = self.weakest_foe() else { break };
+                if let Some(Ok(hit)) = self.resolve_prepared(&format!("{name}: а{n} → {target}"))
+                {
+                    out.push(hit.text);
+                }
+            }
+        }
+        if !out.is_empty() {
+            let action = format!("доиграно движком: {}", out.join("; "));
+            self.extend_master_turn(before, vec![action]);
+        }
+        out
+    }
+
+    /// Противник в строю с наименьшим остатком хитов (неизвестные — последними).
+    fn weakest_foe(&self) -> Option<String> {
+        let combat = self.combat.as_ref()?;
+        combat
+            .fighters
+            .iter()
+            .filter(|f| f.side == Side::Foe && f.status == FighterStatus::Active)
+            .filter(|f| f.hp_left().is_none_or(|h| h > 0))
+            .min_by_key(|f| f.hp_left().unwrap_or(i64::MAX))
+            .map(|f| f.name.clone())
+    }
+
+    /// Бойцы, чья очередь прошла, а метки нет: ход дошёл до героя или бойцы уже действовали.
+    fn silent_after(&self, text: &str) -> Option<Vec<String>> {
         let (mut silent, _) = self.prepared_missing();
         // Первый раунд: до первого хода героя ходят только те, чья инициатива выше (прогон 0.12.0:
         // герой с инициативой 18 — тролли ещё не ходили, повтор был ложным).
@@ -693,12 +754,7 @@ impl Session {
         if waits_hero || !(hero_turn || self.prepared_used()) {
             return None;
         }
-        Some(format!(
-            "[ДВИЖОК: в прошлом варианте хода не сходили: {} — их атаки уже брошены в «[ГОТОВЫЕ \
-АТАКИ]». Перепиши ход: каждый боец, чья очередь прошла, — метка [[Боец: аN → цель]] с исходом ровно \
-как в строке или [[Боец: ждёт]], если он не атакует.]",
-            silent.join(", ")
-        ))
+        Some(silent)
     }
 
     /// У бойца есть готовые атаки в этом ходу: атака пулом ему не нужна.
@@ -842,6 +898,24 @@ mod tests {
         assert!(s.resolve_prepared("Тролль 2: ждёт").unwrap().is_ok());
         assert!(s.resolve_prepared("Корвус: а1 → Тролль 2").unwrap().is_ok());
         assert_eq!(s.prepared_missing().0, vec!["Тролль".to_string()]);
+    }
+
+    #[test]
+    fn after_the_reask_companion_strikes_and_foe_waits() {
+        let mut s = session();
+        s.start_combat(vec![troll()], false, &[]).unwrap();
+        s.mark_turn_start();
+        s.prepare_attacks();
+        s.combat.as_mut().unwrap().opened_turn = 0;
+        s.master_turn = 5;
+        s.prepared.as_mut().unwrap().turn = 5;
+        let corvus = s.party().iter().find(|c| c.id == "npc.corvus").unwrap().name.clone();
+        let lines = s.prepared_fill("Тролль рычит. Никис, ваш ход.");
+        assert!(lines.iter().any(|l| l.starts_with(&format!("{corvus} → Тролль"))), "{lines:?}");
+        assert!(lines.contains(&"Тролль выжидает — ход пропущен".to_string()), "{lines:?}");
+        // Все сходили — второй раз нечего доигрывать.
+        assert!(s.prepared_fill("Никис, ваш ход.").is_empty());
+        assert!(s.prepared_missing().0.is_empty());
     }
 
     #[test]

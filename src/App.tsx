@@ -26,6 +26,7 @@ import {
   masterHistoryText,
   masterNarration,
   preparedReask,
+  preparedFill,
   syncChatArchive,
   masterUpdateApply,
   masterUpdateRequest,
@@ -378,7 +379,28 @@ export default function App() {
    *  за голые строки; оба в одном ходу — одной заявкой. */
   const silentCheck = useRef<Promise<void> | null>(null);
   const noteSilentFighters = (playerId: number, raw: string) => {
-    if (bareRetried.current === playerId) return;
+    // Переспрос уже был — пропущенных доигрывает движок: спутник бьёт сам, противник выжидает
+    // (решение владельца 10.12.2026, «смешанный»). Строки — в конец ответа мастера и в его историю.
+    if (bareRetried.current === playerId) {
+      silentCheck.current = preparedFill(raw)
+        .then((lines) => {
+          if (lines.length === 0) return;
+          const add = `\n\n${lines.join("\n\n")}`;
+          devLog.add("engine", `Доиграно движком: ${lines.join(" · ")}`);
+          setMessages((prev) => {
+            const last = [...prev].reverse().find((m) => m.author === "master");
+            if (!last) return prev;
+            return prev.map((m) =>
+              m.id === last.id
+                ? { ...m, text: `${m.text.trimEnd()}${add}`, ...(m.forMaster ? { forMaster: `${m.forMaster.trimEnd()}${add}` } : {}) }
+                : m,
+            );
+          });
+          refresh().catch(() => undefined);
+        })
+        .catch(() => undefined);
+      return;
+    }
     silentCheck.current = preparedReask(raw)
       .then((note) => {
         if (!note) return;

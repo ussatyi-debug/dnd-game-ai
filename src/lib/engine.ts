@@ -336,6 +336,12 @@ export function preparedReask(text: string): Promise<string | null> {
   return call<string | null>("prepared_reask", { text });
 }
 
+/** После переспроса бойцы всё ещё не сходили (0.12.0): спутник бьёт сам, противник выжидает —
+ *  строки исходов для конца рассказа. */
+export function preparedFill(text: string): Promise<string[]> {
+  return call<string[]>("prepared_fill", { text });
+}
+
 export function masterNarration(text: string): Promise<MasterNarration> {
   return call<MasterNarration>("master_narration", { text });
 }
