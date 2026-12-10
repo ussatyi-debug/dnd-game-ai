@@ -2168,9 +2168,14 @@ mod tests {
         s.prepare_attacks();
         let turn = resolve_pool(&mut s, "Вор медлит: [[Вор: ждёт]].\n\nДальше.", false);
         assert_eq!(turn.text, "Вор медлит.\n\nДальше.");
-        // Две метки в одной фразе — без «.» и «и» отдельными абзацами (новый ход — новые атаки).
-        s.commit_master_turn(s.checkpoint(), Vec::new());
-        s.prepare_attacks();
+        // Две метки в одной фразе — без «.» и «и» отдельными абзацами.
+        let mut s = session();
+        crate::combat::run_combat(
+            &mut s,
+            &json!({"cmd":"combat","start":true,"foes":[{"name":"Вор","role":"ветеран"}]}),
+        )
+        .unwrap();
+        let prepared = s.prepare_attacks();
         let hero = "Гюнтер";
         let text = format!("Вор рубит: [[Вор: а1 → {hero}]] и [[Вор: а2 → {hero}]]. Дальше.");
         let turn = resolve_pool(&mut s, &text, false);
@@ -2179,7 +2184,7 @@ mod tests {
             "{}",
             turn.text
         );
-        assert!(turn.text.ends_with("\n\nДальше."), "{}", turn.text);
+        assert!(turn.text.ends_with("\n\nДальше."), "{}\n{prepared:?}", turn.text);
     }
 
     #[test]
