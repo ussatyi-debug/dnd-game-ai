@@ -659,21 +659,17 @@ impl Session {
         if let Some(id) = self.place_card(location) {
             return Some(self.card_city(&id));
         }
-        if let Some((head, _)) = location.split_once(',') {
-            let head = head.trim();
-            if let Some(id) = self.place_card(head) {
-                return Some(self.card_city(&id));
-            }
-            if head.chars().count() >= 3 {
-                return Some(head.to_string());
-            }
+        let head = location.split_once(',').map(|(h, _)| h.trim());
+        if let Some(id) = head.and_then(|h| self.place_card(h)) {
+            return Some(self.card_city(&id));
         }
         let words: Vec<String> = fold(location)
             .split(|c: char| !c.is_alphabetic() && c != '-')
             .filter(|w| !w.is_empty())
             .map(str::to_string)
             .collect();
-        self.kb_cards
+        let named = self
+            .kb_cards
             .iter()
             .filter(|c| c.id.starts_with("loc.") && c.parent.is_none())
             .find(|c| {
@@ -685,7 +681,18 @@ impl Session {
                     words.iter().any(|w| w.starts_with(&stem))
                 }
             })
-            .map(|c| c.title.clone())
+            .map(|c| c.title.clone());
+        // «Кроу-Рок, допросная»: короткое начало с заглавных — город; «Баржа Дома у шлюза, канал
+        // Нойштадта» — нет.
+        named.or_else(|| {
+            head.filter(|h| {
+                let n = h.split_whitespace().count();
+                (1..=2).contains(&n)
+                    && h.split_whitespace()
+                        .all(|w| w.chars().next().is_some_and(char::is_uppercase))
+            })
+            .map(str::to_string)
+        })
     }
 
     /// Карточка места по id в начале строки или по названию целиком.
@@ -1988,6 +1995,8 @@ mod tests {
             Some("Вольный город Вейденбург".into())
         );
         assert_eq!(city(&s, "Старая обитель у Соляных ворот"), None);
+        assert_eq!(city(&s, "Баржа Дома у шлюза, канал Нойштадта"), Some("Нойштадт".into()));
+        assert_eq!(city(&s, "Баржа Дома у шлюза, канал"), None);
         // Место без города берёт прежний город сцены.
         s.scene.location = "Нойштадт, двор".into();
         s.commit_master_turn(s.checkpoint(), Vec::new());
