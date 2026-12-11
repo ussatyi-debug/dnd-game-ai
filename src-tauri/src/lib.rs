@@ -15,9 +15,9 @@ use ai::{
 use dnd_engine::{
     validate_hero as check_hero, Campaign, CardDraft, CharacterSheet, CustomCard, ExprRoll,
     HeroSpec, InventoryView, KbCard, KbOverride, LevelGain, LoadReport, LuckyReroll, MasterNote,
-    NewNote, NoteEdit, NoteKind, NoteLayer, PartyView, RestKind, RestResult, SaveData, SaveState,
-    Scene, Session, SheetDetails, SheetEdit, SheetProposal, SlotRef, SlotRestoreOutcome,
-    SpellEntry, SpellbookView, TreasuryView, UndoInfo,
+    NewNote, NoteEdit, NoteKind, NoteLayer, PartyView, SaveData, SaveState, Scene, Session,
+    SheetDetails, SheetEdit, SheetProposal, SlotRef, SlotRestoreOutcome, SpellEntry, SpellbookView,
+    TreasuryView, UndoInfo,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tauri::{Emitter, Manager, State};
@@ -81,9 +81,15 @@ fn treasury_add_manual(
         .map_err(|e| e.to_string())
 }
 
+/// Покупка по прайсу кнопкой игрока у строки товара в ответе мастера (0.13.0).
 #[tauri::command]
-fn take_rest(kind: RestKind, state: State<'_, SessionState>) -> Result<RestResult, String> {
-    Ok(lock(&state)?.take_rest(kind))
+fn player_buy(
+    item: String,
+    price: String,
+    quantity: u32,
+    state: State<'_, SessionState>,
+) -> Result<Vec<String>, String> {
+    lock(&state)?.player_buy(&item, &price, quantity).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1341,7 +1347,7 @@ pub fn run() {
             treasury,
             save_state,
             treasury_add_manual,
-            take_rest,
+            player_buy,
             spellbook,
             preparation_options,
             prepare_spells,

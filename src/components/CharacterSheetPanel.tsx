@@ -9,7 +9,6 @@ import {
   type SheetDetails,
   type Recovery,
   type ResourcePool,
-  type RestKind,
   type SpellbookView,
 } from "../lib/engine";
 import { placeName } from "../data/kb/index.ts";
@@ -45,10 +44,8 @@ interface CharacterSheetPanelProps {
   /** Полный лист и инвентарь активного персонажа. */
   details: SheetDetails | null;
   inventory: InventoryView | null;
-  busy: boolean;
   onOpenFullSheet: (id: string) => void;
   onOpenTreasury: () => void;
-  onRest: (kind: RestKind) => void;
   onSpellsChanged: () => void;
   onEngineNote: (text: string) => void;
 }
@@ -65,10 +62,8 @@ export default function CharacterSheetPanel({
   book,
   details,
   inventory,
-  busy,
   onOpenFullSheet,
   onOpenTreasury,
-  onRest,
   onSpellsChanged,
   onEngineNote,
 }: CharacterSheetPanelProps) {
@@ -216,25 +211,8 @@ export default function CharacterSheetPanel({
           ))}
         </ul>
 
-        <div className="grid grid-cols-2 gap-2 border-t border-edge pt-4">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => onRest("short")}
-            className="rounded-md border border-edge px-3 py-2 text-sm hover:border-gold disabled:opacity-40"
-          >
-            Короткий отдых
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => onRest("long")}
-            className="rounded-md border border-edge px-3 py-2 text-sm hover:border-gold disabled:opacity-40"
-          >
-            Длительный отдых
-          </button>
-        </div>
-        <p className="text-[11px] text-muted">Отдых применяется ко всему отряду.</p>
+        {/* Отдых — только заявкой мастеру (решение владельца 11.12.2026). */}
+        <p className="border-t border-edge pt-3 text-[11px] text-muted">Отдых — заявкой мастеру: короткий или длительный, для всего отряда.</p>
       </div>
       )}
     </section>

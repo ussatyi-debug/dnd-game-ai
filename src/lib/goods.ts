@@ -111,3 +111,45 @@ export function goodsNote(line: string): string | null {
   const extra = [a.strength ? `Сил ${a.strength}` : "", a.stealthDisadvantage ? "помеха Скрытности" : ""].filter(Boolean);
   return `${a.name}: ${ac}${extra.length ? ` · ${extra.join(", ")}` : ""}`;
 }
+
+const SERVICES = ["комнат", "ночлег", "постел", "ужин", "обед", "завтрак", "еда", "услуг", "совет", "проезд", "переправ", "стрижк", "бан", "конюшн", "постой", "ремонт", "лечени", "урок"];
+
+const COIN_STEMS: [RegExp, string][] = [
+  [/^(зм|зол)/, "зм"],
+  [/^(см|ср|сер)/, "см"],
+  [/^(мм|мед)/, "мм"],
+  [/^(пм|плат)/, "пм"],
+  [/^(эм|электр)/, "эм"],
+];
+
+/** Товар с ценой в строке списка мастера (0.13.0, покупка кнопкой): «— Кинжал — 2 зм»,
+ *  «• Верёвка (50 фт): 1 зм 5 см». Название — до цены и описания; цена — первые числа с монетами
+ *  после названия. `null` — не строка списка или цены нет. */
+export function goodsPrice(line: string): { item: string; price: string } | null {
+  const m = /^\s*(?:[-•*—–]|\d+[.)])\s+(.*)$/.exec(line);
+  if (!m) return null;
+  const body = m[1]!.replace(/\*\*/g, "");
+  const cut = /\s[—–:]\s|:\s|\s\(|,/.exec(body);
+  const item = (cut ? body.slice(0, cut.index) : body).trim();
+  if (!item || item.length > 60 || /\d/.test(item.replace(/\d+\s*фт/g, ""))) return null;
+  // Услуги — не вещь в инвентарь: их оплата — заявкой мастеру.
+  if (SERVICES.some((stem) => words(item).some((w) => w.startsWith(stem)))) return null;
+  const rest = body.slice(item.length);
+  // Цена — монеты подряд («1 зм 5 см»); всё после первой не-монеты («, ужин 2 см») — уже не она.
+  const parts: string[] = [];
+  const re = /(\d+)\s*([а-яё]+)/gi;
+  let end = -1;
+  let hit: RegExpExecArray | null;
+  while ((hit = re.exec(rest))) {
+    if (parts.length && rest.slice(end, hit.index).trim() !== "") break;
+    const word = hit[2]!.toLowerCase();
+    const coin = COIN_STEMS.find(([stem]) => stem.test(word));
+    if (!coin) {
+      if (parts.length) break;
+      continue;
+    }
+    parts.push(`${hit[1]} ${coin[1]}`);
+    end = hit.index + hit[0].length;
+  }
+  return parts.length ? { item, price: parts.join(" ") } : null;
+}

@@ -11,7 +11,6 @@ import { invoke } from "@tauri-apps/api/core";
 import * as webModule from "engine-web-module";
 import { createWebEngine, type WebEngine } from "./webBridge";
 
-export type RestKind = "short" | "long";
 export type Recovery = "short_rest" | "long_rest" | "one_on_short_rest" | "daily" | "manual";
 
 export interface DiceGroupRoll {
@@ -84,13 +83,6 @@ export interface CharacterSheet {
 export interface LuckyReroll {
   value: number;
   lucky: ResourcePool;
-}
-
-export interface RestResult {
-  kind: RestKind;
-  characters: { id: string; name: string; restored: string[] }[];
-  /** Длительный отдых выплатил журнал опыта: строка начисления. */
-  xp: string | null;
 }
 
 export interface Scene {
@@ -293,6 +285,11 @@ export function addManualTreasuryEntry(
   return call<TreasuryView>("treasury_add_manual", { assetId, locationId, quantity, reason });
 }
 
+/** Покупка по прайсу кнопкой у строки товара (0.13.0): строки для чата. */
+export function playerBuy(item: string, price: string, quantity: number): Promise<string[]> {
+  return call<string[]>("player_buy", { item, price, quantity });
+}
+
 export function saveState(): Promise<unknown> {
   return call<unknown>("save_state");
 }
@@ -374,9 +371,6 @@ export function masterUpdateApply(text: string, repair = false): Promise<MasterT
   return call<MasterTurn | MasterAction[]>("master_update_apply", { text, repair });
 }
 
-export function takeRest(kind: RestKind): Promise<RestResult> {
-  return call<RestResult>("take_rest", { kind });
-}
 
 // Книга заклинаний. Проверки правил — в движке; интерфейс только показывает и вызывает.
 

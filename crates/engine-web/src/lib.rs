@@ -13,7 +13,7 @@ use std::cell::RefCell;
 
 use dnd_engine::{
     validate_hero, Campaign, CardDraft, CardFact, HeroSpec, KbCard, LevelGain, NewNote, NoteEdit,
-    NoteKind, NoteLayer, RestKind, SaveData, Scene, Session, SheetEdit, SlotRef, Xoshiro256,
+    NoteKind, NoteLayer, SaveData, Scene, Session, SheetEdit, SlotRef, Xoshiro256,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -80,14 +80,17 @@ pub enum Request {
         #[serde(default)]
         repair: bool,
     },
+    /// Покупка по прайсу кнопкой игрока (0.13.0).
+    PlayerBuy {
+        item: String,
+        price: String,
+        quantity: u32,
+    },
     TreasuryAddManual {
         asset_id: String,
         location_id: String,
         quantity: i64,
         reason: String,
-    },
-    TakeRest {
-        kind: RestKind,
     },
     Spellbook {
         id: String,
@@ -392,12 +395,14 @@ fn dispatch(session: &mut Session, request: Request) -> Result<Value, String> {
                 to_value(dnd_master::apply_directives(session, &commands))
             }
         }
+        Request::PlayerBuy { item, price, quantity } => {
+            to_value(session.player_buy(&item, &price, quantity).map_err(|e| e.to_string())?)
+        }
         Request::TreasuryAddManual { asset_id, location_id, quantity, reason } => to_value(
             session
                 .add_manual_treasury_entry(&asset_id, &location_id, quantity, &reason)
                 .map_err(|e| e.to_string())?,
         ),
-        Request::TakeRest { kind } => to_value(session.take_rest(kind)),
         Request::Spellbook { id } => to_value(session.spellbook(&id).map_err(|e| e.to_string())?),
         Request::PreparationOptions { id, caster_id } => {
             to_value(session.preparation_options(&id, &caster_id).map_err(|e| e.to_string())?)
@@ -663,10 +668,12 @@ mod tests {
         assert!((1..=20).contains(&value));
         assert_eq!(r["ok"]["lucky"]["current"], 4);
 
-        let rested = call(&mut s, json!({ "cmd": "take_rest", "kind": "long" }));
-        let nikis = &rested["ok"]["characters"][0];
-        assert_eq!(nikis["id"], "pc.nikis");
-        assert!(nikis["restored"].as_array().unwrap().iter().any(|v| v == "Везунчик"));
+        // Отдых — только командой мастера (кнопок отдыха нет с 0.13.0).
+        let rested = call(
+            &mut s,
+            json!({ "cmd": "master_apply", "text": "Ночлег.\n```engine\n{\"cmd\":\"rest\",\"kind\":\"long\"}\n```", "rolled": [], "player": "" }),
+        );
+        assert!(rested["ok"].is_object(), "{rested}");
         let sheet = call(&mut s, json!({ "cmd": "character_sheet", "id": "pc.nikis" }));
         assert_eq!(sheet["ok"]["resources"][0]["current"], 5);
     }

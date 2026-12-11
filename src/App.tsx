@@ -73,13 +73,13 @@ import {
   masterTurnCheck,
   masterApplyTurnCheck,
   partyView,
+  playerBuy,
   restartDemo,
   setKbCards,
   startCampaign,
   validateHero,
   spellbook,
   setOpeningTurns,
-  takeRest,
   type InventoryView,
   type LoadReport,
   type MasterAction,
@@ -92,7 +92,6 @@ import {
   type ModelInfo,
   type PartyView,
   type ResourcePool,
-  type RestKind,
 } from "./lib/engine";
 import { kbFreshCount } from "./lib/kbState";
 import { alignmentTone, startPlaces } from "./data/kb/startPlaces";
@@ -358,6 +357,15 @@ export default function App() {
   useEffect(() => {
     rollsRef.current = rolls;
   }, [rolls]);
+  // Покупка по прайсу (0.13.0): прайс действует, пока сцена та же (день и место). Сцена сменилась —
+  // кнопки «Купить» остаются только у ответа, который её сменил, и у следующих.
+  const sceneKey = party ? `${party.scene.day}|${party.scene.location}` : "";
+  const [buyFrom, setBuyFrom] = useState(Number.MAX_SAFE_INTEGER);
+  useEffect(() => {
+    if (!sceneKey) return;
+    const lastMaster = [...messagesRef.current].reverse().find((m) => m.author === "master");
+    setBuyFrom(lastMaster ? lastMaster.id : nextId.current);
+  }, [sceneKey]);
 
   /** Автосохранение (тихо; ошибка — строкой в чате). */
   const autosaveFailed = useRef("");
@@ -1239,24 +1247,17 @@ export default function App() {
       .catch((e: unknown) => addMessage("system", errorText(e)));
   }
 
-  function rest(kind: RestKind) {
+  /** Покупка по прайсу кнопкой у строки товара (0.13.0): деньги и предмет — движком, мастер
+   *  узнает из журнала движка в следующем ходу. */
+  function buy(item: string, price: string, quantity: number) {
     setBusy(true);
-    takeRest(kind)
-      .then(async (result) => {
+    playerBuy(item, price, quantity)
+      .then(async (lines) => {
         await refresh();
-        const restored = result.characters.filter((c) => c.restored.length > 0);
-        const name = kind === "long" ? "Длительный отдых" : "Короткий отдых";
-        // Длительный отдых выплачивает журнал опыта (0.11.1) — строкой движка.
-        const xp = result.xp ? xpLines([{ ok: true, summary: result.xp }]) : "";
-        addMessage(
-          "system",
-          (restored.length > 0
-            ? `${name}: ${restored.map((c) => `${c.name} — ${c.restored.join(", ")}`).join("; ")}.`
-            : `${name}: восстанавливать нечего.`) + (xp ? `\n${xp}` : ""),
-        );
+        addMessage("engine", lines.join("\n"));
         autosave();
       })
-      .catch((e: unknown) => addMessage("system", `Отдых не удался: ${errorText(e)}`))
+      .catch((e: unknown) => addMessage("system", errorText(e)))
       .finally(() => setBusy(false));
   }
 
@@ -1701,6 +1702,8 @@ export default function App() {
           />
           <ChatPanel
             masterReady={masterReady}
+            onBuy={engineAvailable && !busy ? buy : undefined}
+            buyFrom={buyFrom}
             messages={messages}
             draft={draft}
             thinking={thinking}
@@ -1763,10 +1766,8 @@ export default function App() {
             book={book}
             details={details}
             inventory={inv}
-            busy={busy || !engineAvailable}
             onOpenFullSheet={openFullSheet}
             onOpenTreasury={() => setOpenWindow("treasury")}
-            onRest={rest}
             onSpellsChanged={() => {
               refresh().catch((e: unknown) => addMessage("system", errorText(e)));
             }}

@@ -2,7 +2,7 @@
 //! отдых и записи в базу знаний. Каждое действие проверяется движком и пишется в журнал;
 //! ход мастера можно отменить целиком.
 
-use crate::character::{Character, HitPoints};
+use crate::character::{Character, CharacterKind, HitPoints};
 use crate::error::EngineError;
 use crate::inventory::{InventoryView, NewItem};
 use crate::knowledge::{CustomCard, KbOverride, MasterNote, NoteKind};
@@ -581,7 +581,7 @@ impl Session {
         let ids: Vec<String> = self
             .party
             .iter()
-            .filter(|c| c.kind == crate::character::CharacterKind::Companion)
+            .filter(|c| c.kind == CharacterKind::Companion)
             .filter(|c| in_fight.contains(&c.id))
             .filter(|c| c.hit_points.current == 0 && !c.is_dead() && !c.is_stable())
             .map(|c| c.id.clone())
@@ -997,6 +997,46 @@ impl Session {
         self.logged(result, |line| format!("Покупка: {line}"), || format!("покупка «{what}»"))
     }
 
+    /// Покупка по прайсу кнопкой игрока (0.13.0, решение владельца 11.12.2026): цена — из строки
+    /// товара в ответе мастера, `quantity` штук. Деньги — из того, что при себе (как `buy` без
+    /// места), предмет — в «При себе» героя, оружие — в атаки листа. Мастер видит покупку в
+    /// «[ЖУРНАЛ ДВИЖКА]» следующего хода. Возвращает строки для чата.
+    pub fn player_buy(
+        &mut self,
+        item: &str,
+        unit_price: &str,
+        quantity: u32,
+    ) -> Result<Vec<String>, EngineError> {
+        let item = item.trim();
+        if item.is_empty() {
+            return Err(EngineError::Purchase("товар без названия".into()));
+        }
+        if self.combat().is_some() {
+            return Err(EngineError::Purchase("идёт бой — покупка заявкой мастеру".into()));
+        }
+        let quantity = quantity.max(1);
+        let unit = crate::treasury::parse_price(unit_price)
+            .filter(|c| *c > 0)
+            .ok_or_else(|| EngineError::Purchase(format!("непонятная цена «{unit_price}»")))?;
+        let hero = self
+            .party
+            .iter()
+            .find(|c| c.kind == CharacterKind::Player)
+            .map(|c| c.id.clone())
+            .ok_or_else(|| EngineError::CharacterNotFound("персонаж игрока".into()))?;
+        let total = price_text(unit * Copper::from(quantity));
+        let what = if quantity > 1 { format!("{item} ×{quantity}") } else { item.to_string() };
+        let paid = self.master_buy(&what, &total, "")?;
+        self.add_item(&hero, item, quantity, None, "", "")?;
+        let mut lines = vec![format!("Куплено по прайсу: {paid}")];
+        // Мастеру — что покупка уже проведена: не повторять её командами.
+        self.log(format!(
+            "Игрок купил кнопкой по твоему прайсу: {paid} — оплачено и лежит «При себе», buy и item не присылай"
+        ));
+        lines.extend(self.weapon_attack_for_item(&hero, item).unwrap_or_default());
+        Ok(lines)
+    }
+
     /// Откуда платить. Место названо — оно. Не названо («», «auto») — первое из мест «при себе»
     /// (кошелёк, затем Кольцо Теневого Хранилища), где монет хватает на покупку; если не хватает
     /// нигде — кошелёк (покупка не пройдёт с понятной ошибкой).
@@ -1224,9 +1264,7 @@ impl Session {
                 let followers: Vec<String> = self
                     .party
                     .iter()
-                    .filter(|c| {
-                        c.id != player_id && c.kind == crate::character::CharacterKind::Companion
-                    })
+                    .filter(|c| c.id != player_id && c.kind == CharacterKind::Companion)
                     .filter(|c| !self.tasks.iter().any(|t| t.character == c.id))
                     .filter(|c| !stays_in_story(&self.turn_story, &c.name))
                     .filter(|c| {
@@ -1563,7 +1601,7 @@ impl Session {
     fn hit_dice_candidates(&self) -> Vec<String> {
         self.party
             .iter()
-            .filter(|c| c.kind == crate::character::CharacterKind::Companion)
+            .filter(|c| c.kind == CharacterKind::Companion)
             .filter(|c| c.hit_points.current > 0 && c.hit_points.current < c.hit_points.max)
             .filter(|c| self.same_place(&c.location, &self.scene.location))
             .filter(|c| c.profile.hit_dice.iter().any(|d| d.current > 0))
@@ -1914,6 +1952,20 @@ mod tests {
     }
 
     #[test]
+    fn player_buys_from_a_price_list() {
+        let mut s = Session::demo(crate::rng::Xoshiro256::from_seed(7));
+        let ring = s.treasury().quantity("gp", "shadow_ring");
+        let lines = s.player_buy("Кинжал", "2 зм", 2).unwrap();
+        assert!(lines[0].contains("Кинжал ×2 за 4 зм"), "{lines:?}");
+        assert_eq!(s.treasury().quantity("gp", "shadow_ring"), ring - 4);
+        assert!(s.engine_log().iter().any(|l| l.contains("купил кнопкой")));
+        let hero = s.party().iter().find(|c| c.kind == CharacterKind::Player).unwrap();
+        assert!(hero.inventory.find_item("Кинжал").is_ok());
+        assert!(s.player_buy("Замок", "бесплатно", 1).is_err());
+        assert!(s.player_buy("Замок", "1000000 зм", 1).is_err());
+    }
+
+    #[test]
     fn damage_uses_temporary_hp_first_and_heal_caps() {
         let mut s = session();
         // 11 временных хитов (Благословение Тёмного) принимают урон первыми.
@@ -2133,7 +2185,7 @@ mod tests {
         let ids: Vec<String> = s
             .party
             .iter()
-            .filter(|c| c.kind == crate::character::CharacterKind::Companion)
+            .filter(|c| c.kind == CharacterKind::Companion)
             .map(|c| c.id.clone())
             .collect();
         for id in &ids {

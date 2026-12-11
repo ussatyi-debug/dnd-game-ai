@@ -2,7 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { stripEngineBlocks, type SheetProposal, type UndoInfo } from "../lib/engine";
 import { gamePrefs, subscribeGamePrefs } from "../lib/gamePrefs";
-import { goodsNote } from "../lib/goods";
+import { goodsNote, goodsPrice } from "../lib/goods";
 import { isTaggedSpeech, stripSpeakerTag, ttsPlayer, type TtsState } from "../lib/tts";
 import CopyButton from "./CopyButton";
 import { PlayIcon } from "./PlayerIcons";
@@ -36,6 +36,10 @@ export type MasterMode = "provider" | "browser" | "claude" | "none";
 interface ChatPanelProps {
   /** Мастер подключён (выбрана модель). Нет — вместо поля ввода кнопка «Подключить мастера». */
   masterReady?: boolean;
+  /** Покупка по прайсу (0.13.0): кнопки «Купить» у ответов мастера с id не меньше `buyFrom`
+   *  (начало текущей сцены). Нет — кнопок нет. */
+  onBuy?: BuyHandler;
+  buyFrom?: number;
   messages: ChatMessage[];
   draft: string;
   thinking: boolean;
@@ -98,23 +102,70 @@ export function masterDisplayText(text: string): string {
     .join("\n");
 }
 
+/** Покупка по прайсу кнопкой (0.13.0): товар, цена за штуку, количество. */
+export type BuyHandler = (item: string, price: string, quantity: number) => void;
+
+/** «Купить» у строки товара с ценой: количество полем, покупку делает движок. */
+function BuyButton({ item, price, onBuy }: { item: string; price: string; onBuy: BuyHandler }) {
+  const [open, setOpen] = useState(false);
+  const [count, setCount] = useState(1);
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="ml-3 mt-0.5 rounded border border-edge px-2 py-0.5 text-xs text-muted hover:border-gold hover:text-gold"
+      >
+        🪙 Купить
+      </button>
+    );
+  }
+  return (
+    <span className="ml-3 mt-0.5 inline-flex items-center gap-1 text-xs">
+      <input
+        type="number"
+        min={1}
+        max={99}
+        value={count}
+        onChange={(e) => setCount(Math.max(1, Math.min(99, Number(e.target.value) || 1)))}
+        aria-label={`Сколько: ${item}`}
+        className="w-12 rounded border border-edge bg-ink px-1 py-0.5 text-parchment"
+      />
+      <span className="text-muted">× {price}</span>
+      <button
+        type="button"
+        onClick={() => {
+          setOpen(false);
+          onBuy(item, price, count);
+        }}
+        className="rounded border border-gold px-2 py-0.5 text-gold hover:bg-gold/10"
+      >
+        Купить
+      </button>
+      <button type="button" onClick={() => setOpen(false)} className="px-1 text-muted hover:text-parchment" aria-label="Отмена">
+        ✕
+      </button>
+    </span>
+  );
+}
+
 /** Текст мастера: строки «> — ...» — прямая речь (формат из кодекса кампании). */
 /** Ответ мастера; реплика вне игры перед рассказом (Gemma, 25.11.2026) свёрнута — рассказ виден сразу. */
-function MasterText({ text }: { text: string }) {
+function MasterText({ text, onBuy }: { text: string; onBuy?: BuyHandler }) {
   const aside = /^\s*\(\(([\s\S]*?)\)\)\s*\n([\s\S]*\S[\s\S]*)$/.exec(text);
-  if (!aside) return <MasterLines text={text} />;
+  if (!aside) return <MasterLines text={text} onBuy={onBuy} />;
   return (
     <div className="space-y-2">
       <details className="text-sm text-muted">
         <summary className="cursor-pointer select-none">Мастер вне игры ▸</summary>
         <p className="mt-1 whitespace-pre-wrap">{aside[1]!.trim()}</p>
       </details>
-      <MasterLines text={aside[2]!} />
+      <MasterLines text={aside[2]!} onBuy={onBuy} />
     </div>
   );
 }
 
-function MasterLines({ text }: { text: string }) {
+function MasterLines({ text, onBuy }: { text: string; onBuy?: BuyHandler }) {
   const blocks: ReactNode[] = [];
   text.split("\n").forEach((line, i) => {
     const trimmed = line.trim();
@@ -129,9 +180,12 @@ function MasterLines({ text }: { text: string }) {
     } else {
       // Товар-оружие или доспех в списке — урон и свойства из таблицы правил (0.11.1).
       const note = goodsNote(line);
+      // Строка прайса — «Купить» (0.13.0), пока сцена та же.
+      const goods = onBuy ? goodsPrice(line) : null;
       blocks.push(
         <p key={i} className="whitespace-pre-wrap">
           {line.replace(/\*\*(.+?)\*\*/g, "$1")}
+          {goods && onBuy && <BuyButton item={goods.item} price={goods.price} onBuy={onBuy} />}
           {note && <span className="block pl-3 text-xs text-muted">⚔ {note}</span>}
         </p>,
       );
@@ -170,6 +224,8 @@ export default function ChatPanel({
   proposals,
   onResolveProposal,
   masterReady = true,
+  onBuy,
+  buyFrom = Number.MAX_SAFE_INTEGER,
 }: ChatPanelProps) {
   const listRef = useRef<HTMLOListElement>(null);
   const [showJump, setShowJump] = useState(false);
@@ -417,7 +473,10 @@ export default function ChatPanel({
             )}
             {m.author === "master" && (
               <div className="max-w-[92%] rounded-2xl rounded-bl-sm border border-edge bg-ink px-4 py-3">
-                <MasterText text={masterDisplayText(m.text)} />
+                <MasterText
+                  text={masterDisplayText(m.text)}
+                  onBuy={onBuy && m.id >= buyFrom && !thinking ? onBuy : undefined}
+                />
                 {m.engine && prefs.serviceLine && (
                   <button
                     type="button"
