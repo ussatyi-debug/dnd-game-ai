@@ -225,6 +225,110 @@ fn phase_mismatch(session: &Session, text: &str) -> Option<(String, &'static str
     None
 }
 
+/// Часы, названные рассказчиком: «в три часа дня», «пробило девять вечера», «14:30» — в минутах
+/// от полуночи (H4, 0.13.0). Реплики и слова в кавычках не в счёт.
+fn told_clock(sentence: &str) -> Option<i64> {
+    const HOURS: [(&str, i64); 13] = [
+        ("один", 1),
+        ("два", 2),
+        ("две", 2),
+        ("три", 3),
+        ("четыре", 4),
+        ("пять", 5),
+        ("шесть", 6),
+        ("семь", 7),
+        ("восемь", 8),
+        ("девять", 9),
+        ("десять", 10),
+        ("одиннадцать", 11),
+        ("двенадцать", 12),
+    ];
+    if let Some(m) = clock::clock_times(sentence).into_iter().next() {
+        return Some(m);
+    }
+    let lower = sentence.to_lowercase().replace('ё', "е");
+    let words: Vec<&str> =
+        lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    for (i, w) in words.iter().enumerate() {
+        let hour = w
+            .parse::<i64>()
+            .ok()
+            .filter(|h| (1..=12).contains(h))
+            .or_else(|| HOURS.iter().find(|(name, _)| *w == *name).map(|(_, h)| *h));
+        let Some(hour) = hour else { continue };
+        // «девять вечера», «три часа дня»: после числа — «час…» и/или часть суток.
+        let rest: Vec<&str> = words.iter().skip(i + 1).take(2).copied().collect();
+        let part = rest.iter().find_map(|r| match *r {
+            "утра" => Some(0),
+            "дня" => Some(12),
+            "вечера" => Some(12),
+            "ночи" => Some(0),
+            _ => None,
+        });
+        let Some(shift) = part else { continue };
+        let h = match (shift, hour) {
+            (12, 12) => 12,
+            (12, h) => h + 12,
+            (_, 12) => 0,
+            (_, h) => h,
+        };
+        return Some(h * 60);
+    }
+    None
+}
+
+/// Часы в рассказе расходятся со временем сцены на полтора часа и больше: (предложение, часы).
+fn clock_mismatch(session: &Session, text: &str) -> Option<(String, String)> {
+    let scene_min = session.scene().time.as_deref().and_then(clock::minutes)?;
+    narrator_sentences(text).into_iter().find_map(|sentence| {
+        let told = told_clock(&sentence)?;
+        (clock_gap(told, scene_min) >= 90).then(|| (sentence, clock::hhmm(told)))
+    })
+}
+
+/// Меню действий в конце хода (H4, 0.13.0, разбор Haiku: «Вы можете осмотреть стол или
+/// спуститься в подвал»): последняя фраза рассказчика предлагает игроку варианты.
+fn ends_with_menu(text: &str) -> Option<String> {
+    let last = narrator_sentences(text)
+        .into_iter()
+        .rev()
+        .find(|s| !s.to_lowercase().starts_with("сейчас"))?;
+    let lower = last.to_lowercase();
+    let offers = ["вы можете", "можете ", "можно ", "вам доступ"].iter().any(|w| lower.contains(w));
+    (offers && lower.contains(" или ")).then_some(last)
+}
+
+/// Слова не из мира (H4, 0.13.0; список — на просмотр владельцу).
+const ALIEN_WORDS: [&str; 15] = [
+    "газет",
+    "отел",
+    "полици",
+    "телефон",
+    "километр",
+    "сантиметр",
+    "миллиметр",
+    "доллар",
+    "компьютер",
+    "автомобил",
+    "крестится",
+    "перекрестил",
+    "окей",
+    "иисус",
+    "христ",
+];
+
+/// Слово не из мира в словах рассказчика: (предложение, слово).
+fn alien_word(text: &str) -> Option<(String, String)> {
+    narrator_sentences(text).into_iter().find_map(|sentence| {
+        let lower = sentence.to_lowercase().replace('ё', "е");
+        let word = lower
+            .split(|c: char| !c.is_alphabetic())
+            .find(|w| ALIEN_WORDS.iter().any(|a| w.starts_with(a)))?
+            .to_string();
+        Some((sentence, word))
+    })
+}
+
 /// Основы слов для сравнения мест: слова от четырёх букв, первые пять букв.
 fn stems(text: &str) -> Vec<String> {
     text.to_lowercase()
@@ -283,7 +387,28 @@ pub fn turn_check(session: &Session, text: &str) -> Option<String> {
     let aside = text.trim_start().starts_with("((");
     let time = if aside { None } else { phase_mismatch(session, text) };
     let place = if aside { None } else { place_mismatch(session) };
-    if time.is_none() && place.is_none() && asked.is_empty() {
+    // H4 (0.13.0): часы в рассказе, меню действий в конце хода, слова не из мира.
+    let clock_off = if aside { None } else { clock_mismatch(session, text) };
+    let menu = if aside { None } else { ends_with_menu(text) };
+    let alien = if aside { None } else { alien_word(text) };
+    let mut style = Vec::new();
+    if let Some((sentence, hhmm)) = clock_off {
+        style.push(format!(
+            "Часы: в рассказе «{sentence}» — около {hhmm}, а в сцене День {}, {}.",
+            session.scene().day,
+            session.scene().time_shown()
+        ));
+    }
+    if let Some(sentence) = menu {
+        style.push(format!(
+            "Меню: «{sentence}» — не предлагай игроку варианты действий; закончи сценой или \
+вопросом «Что делаете?»."
+        ));
+    }
+    if let Some((sentence, word)) = alien {
+        style.push(format!("Слово не из мира: «{word}» в «{sentence}» — замени словом мира."));
+    }
+    if time.is_none() && place.is_none() && asked.is_empty() && style.is_empty() {
         return None;
     }
     let scene = session.scene();
@@ -298,7 +423,7 @@ pub fn turn_check(session: &Session, text: &str) -> Option<String> {
     if let Some((line, title)) = place {
         out.push_str(&format!("Место: в твоей сводке «{line}», а место сцены — «{title}».\n"));
     }
-    for line in asked {
+    for line in asked.into_iter().chain(style) {
         out.push_str(&format!("{line}\n"));
     }
     out.push_str(
@@ -351,6 +476,18 @@ pub fn apply_turn_check(session: &mut Session, reply: &str) -> TurnFix {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn told_clock_menu_and_alien_words() {
+        assert_eq!(told_clock("Колокол пробил девять вечера над площадью"), Some(21 * 60));
+        assert_eq!(told_clock("В три часа дня ворота закрыли"), Some(15 * 60));
+        assert_eq!(told_clock("Три стражника стоят у ворот"), None);
+        assert!(ends_with_menu("Дверь открыта. Вы можете войти или подождать.").is_some());
+        assert!(ends_with_menu("Дверь открыта. Что делаете?").is_none());
+        assert_eq!(alien_word("Торговец свернул газету.").map(|(_, w)| w), Some("газету".into()));
+        assert!(alien_word("Торговец свернул свиток.").is_none());
+    }
+
     use super::*;
     use dnd_engine::{SceneChange, Xoshiro256};
 
