@@ -1,8 +1,9 @@
 // Таланты (правила 2024 года). SRD 5.2.1 — по тексту SRD; остальное из Книги игрока — своими словами.
-// Эпические дары (19+ уровень) добавим вместе с уровнями 16–20.
+// Эпические дары (19+ уровень) — из high-levels.generated.ts (пак 0.13.0).
 
 import { SPELLS } from "../spells/catalog.generated.ts";
 import type { AbilityId, FeatData, Option } from "./types";
+import { EPIC_BOONS } from "./classes/high-levels.generated.ts";
 
 const cantripsOf = (cls: string): Option[] =>
   SPELLS.filter((sp) => sp.level === 0 && sp.classes.includes(cls)).map((sp) => ({ id: sp.id, name: sp.name, text: "" }));
@@ -195,5 +196,5 @@ export const GENERAL_FEATS: FeatData[] = [
   g("weapon_master", "Мастер оружия", ["strength", "dexterity"], "+1 к СИЛ или ЛОВ. Свойство мастерства одного простого или воинского оружия; после длительного отдыха можно сменить.", { choices: [{ id: "weapon_master.mastery", label: "Мастерство оружия", kind: "weapon_mastery", count: 1 }] }),
 ];
 
-export const FEATS: FeatData[] = [...ORIGIN_FEATS, ...FIGHTING_STYLES, ...GENERAL_FEATS];
+export const FEATS: FeatData[] = [...ORIGIN_FEATS, ...FIGHTING_STYLES, ...GENERAL_FEATS, ...EPIC_BOONS];
 export const FEAT_BY_ID = new Map(FEATS.map((f) => [f.id, f]));

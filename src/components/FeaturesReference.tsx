@@ -1,6 +1,6 @@
 // Справочник умений классов: все умения 12 классов 1–20 уровня (SRD 5.2.1), умения подклассов
 // (SRD и Книга игрока 2024 — механика своими словами) и механики кампании «Дом Стрэндж».
-// Умения 1–15 и подклассы — из данных классов мастера создания; 16–20 и дополнения — из
+// Умения 1–20 и подклассы — из данных классов мастера создания; дополнения кампании — из
 // data/rules/class_features*.json (грузятся при открытии вкладки).
 
 import { useEffect, useMemo, useState } from "react";
@@ -94,7 +94,9 @@ async function loadFeatures(): Promise<FeatureEntry[]> {
     text: f.desc,
     source: (f.campaign ? "campaign" : "srd") as FeatureEntry["source"],
   }));
-  return [...fromClasses, ...fromJson];
+  // Умения 16–20 с 0.13.0 есть и в данных классов — без повторов.
+  const known = new Set(fromClasses.map((f) => `${f.cls}|${f.level}|${f.name}`));
+  return [...fromClasses, ...fromJson.filter((f) => !known.has(`${f.cls}|${f.level}|${f.name}`))];
 }
 
 const input =

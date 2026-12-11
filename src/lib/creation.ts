@@ -274,8 +274,8 @@ export function roll4d6(random: () => number = Math.random): number {
 }
 
 /** Прибавки к характеристикам: предыстория и таланты. */
-export function abilityBonuses(d: Draft): { ability: AbilityId; value: number; source: string }[] {
-  const out: { ability: AbilityId; value: number; source: string }[] = [];
+export function abilityBonuses(d: Draft): { ability: AbilityId; value: number; source: string; cap?: number }[] {
+  const out: { ability: AbilityId; value: number; source: string; cap?: number }[] = [];
   const bg = d.backgroundId ? BACKGROUND_BY_ID.get(d.backgroundId) : undefined;
   if (bg) {
     if (one(d, "bg.mode") === "1-1-1") {
@@ -295,7 +295,9 @@ export function abilityBonuses(d: Draft): { ability: AbilityId; value: number; s
       for (const a of chosen.slice(0, 2)) out.push({ ability: a, value: 1, source: feat.name });
     } else {
       const a = chosen[0] ?? (feat.abilityIncrease.length === 1 ? feat.abilityIncrease[0] : undefined);
-      if (a && feat.abilityIncrease.includes(a)) out.push({ ability: a, value: 1, source: feat.name });
+      // Эпический дар поднимает характеристику до 30 (правила 2024 года).
+      const cap = feat.category === "epic" ? 30 : undefined;
+      if (a && feat.abilityIncrease.includes(a)) out.push({ ability: a, value: 1, source: feat.name, ...(cap ? { cap } : {}) });
     }
   }
   return out;
@@ -303,7 +305,7 @@ export function abilityBonuses(d: Draft): { ability: AbilityId; value: number; s
 
 export function finalAbilities(d: Draft): Record<AbilityId, number> {
   const scores = { ...d.base };
-  for (const b of abilityBonuses(d)) scores[b.ability] = Math.min(20, scores[b.ability] + b.value);
+  for (const b of abilityBonuses(d)) scores[b.ability] = Math.min(b.cap ?? 20, scores[b.ability] + b.value);
   return scores;
 }
 

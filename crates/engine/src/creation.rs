@@ -174,10 +174,12 @@ pub fn validate_hero(spec: &HeroSpec) -> Vec<String> {
     } else if name.chars().count() > 60 {
         err("имя длиннее 60 знаков".into());
     }
+    // Эпический дар (19 уровень) поднимает характеристику до 30.
+    let cap = if spec.level() >= 19 { 30 } else { 20 };
     for ability in Ability::ALL {
         let score = spec.abilities.get(ability);
-        if !(3..=20).contains(&score) {
-            err(format!("{} = {score}: допустимо 3–20", ability.short_name()));
+        if !(3..=cap).contains(&score) {
+            err(format!("{} = {score}: допустимо 3–{cap}", ability.short_name()));
         }
     }
 
@@ -698,6 +700,16 @@ pub(crate) mod tests {
         assert!(hero.resource("slots.3").is_none());
         assert_eq!(hero.profile.xp_next, Some(2_700));
         assert_eq!(hero.profile.hit_dice, vec![HitDice { die: 6, current: 3, total: 3 }]);
+    }
+
+    /// Характеристика выше 20 — только с 19 уровня (эпический дар, до 30).
+    #[test]
+    fn ability_above_twenty_needs_an_epic_boon_level() {
+        let mut spec = wizard_spec();
+        spec.abilities.intelligence = 21;
+        assert!(validate_hero(&spec).iter().any(|e| e.contains("допустимо 3–20")));
+        spec.classes[0].level = 19;
+        assert!(!validate_hero(&spec).iter().any(|e| e.contains("допустимо 3–")));
     }
 
     /// Мистический рыцарь 3 уровня: магия подкласса — треть заклинателя на Интеллекте.
