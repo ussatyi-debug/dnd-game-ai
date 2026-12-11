@@ -20,8 +20,8 @@ use crate::spellcasting::{Caster, GrantedSpell, Preparation, Progression, Spellc
 use crate::spells;
 use crate::treasury::{gp, Asset, AssetKind, EntrySource, Location, NewEntry, Treasury};
 
-/// Высший уровень героя, который пока умеет собирать мастер создания.
-pub const MAX_HERO_LEVEL: u32 = 15;
+/// Высший уровень героя в мастере создания и при повышении (с 0.13.0 — все 20).
+pub const MAX_HERO_LEVEL: u32 = 20;
 
 /// Опыт для уровней 1–20.
 pub const XP_THRESHOLDS: [u32; 20] = [

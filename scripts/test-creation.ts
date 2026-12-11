@@ -98,7 +98,7 @@ assert.ok(FEATS.some((f) => f.id === "ability_score_improvement"));
 let built = 0;
 const failures: string[] = [];
 CLASSES.forEach((cls, ci) => {
-  for (const level of [1, 2, 3, 4, 5, 8, 9, 11, 15]) {
+  for (const level of [1, 2, 3, 4, 5, 8, 9, 11, 15, 16, 19, 20]) {
     const seed = ci + level;
     const d = newDraft();
     d.level = level;

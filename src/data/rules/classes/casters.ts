@@ -1,4 +1,4 @@
-// Заклинатели: бард, жрец, друид, чародей, колдун, волшебник (SRD 5.2.1). Умения до 15 уровня.
+// Заклинатели: бард, жрец, друид, чародей, колдун, волшебник (SRD 5.2.1). Умения до 15 уровня; 16–20 — high-levels.generated.ts.
 
 import type { ClassData, Option } from "../types";
 import { asi, list, numbers, PREPARED_FULL, steps } from "./helpers.ts";

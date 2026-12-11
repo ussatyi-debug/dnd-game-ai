@@ -1,4 +1,4 @@
-// Воинские классы: варвар, воин, монах, плут (SRD 5.2.1). Умения до 15 уровня; 16–20 добавим позже.
+// Воинские классы: варвар, воин, монах, плут (SRD 5.2.1). Умения до 15 уровня; 16–20 — high-levels.generated.ts.
 
 import type { ClassData } from "../types";
 import { asi, list, steps } from "./helpers.ts";
