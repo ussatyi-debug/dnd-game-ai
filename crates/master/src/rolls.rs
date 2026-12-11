@@ -1141,6 +1141,16 @@ fn push_text(out: &mut String, own_line: bool, chunk: &str) {
     }
 }
 
+/// Лечение пулом члену отряда — сразу, в порядке рассказа, а не командой после хода: готовая
+/// атака ниже по тексту видит его уже на ногах (0.12.1, тест: «Лечащее слово» Валерии подняло
+/// Никиса, а болт ветерана после него посчитали ударом по лежащему — третий провал, смерть).
+fn heal_now(session: &mut Session, id: &str, amount: i64) {
+    let Ok(n) = u32::try_from(amount) else { return };
+    if n > 0 {
+        let _ = session.change_hp(id, dnd_engine::HpChange::Heal(n));
+    }
+}
+
 /// Выражения пула кубов в рассказе мастера: `[[1d20+5]]` — бросок, `[[2d6+3 > pc.nikis]]` —
 /// урон члену отряда, `[[1d20+3 ?]]` — тайный бросок (в рассказ не попадает). Движок берёт
 /// значения из пула хода по порядку (кончились — бросает сам), подставляет итог в текст и,
@@ -1400,11 +1410,14 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
             // [[25 > npc.brokk | урон: Огненный шар]], а хиты Брокка остались 124/124).
             if (l.kind == CombatRollKind::Damage || heal) && apply_damage && !hidden && value > 0 {
                 if let Some(id) = target.and_then(|t| find_character(session, t).ok()) {
-                    let field = if heal { "heal" } else { "damage" };
-                    commands.push(
-                        json!({ "cmd": "hp", "character": id, (field): value, "roll": true })
-                            .to_string(),
-                    );
+                    if heal {
+                        heal_now(session, &id, value);
+                    } else {
+                        commands.push(
+                            json!({ "cmd": "hp", "character": id, "damage": value, "roll": true })
+                                .to_string(),
+                        );
+                    }
                 }
             }
             continue;
@@ -1669,10 +1682,7 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
         if let (Some(id), true, false, None) = (&member, apply_damage, hidden, &missed) {
             if heal {
                 if total > 0 {
-                    commands.push(
-                        json!({ "cmd": "hp", "character": id, "heal": total, "roll": true })
-                            .to_string(),
-                    );
+                    heal_now(session, id, total);
                 }
             } else if hurts {
                 commands.push(
@@ -2181,13 +2191,40 @@ mod tests {
             true,
         );
         assert!(!turn.text.contains("провал"), "{}", turn.text);
-        assert!(turn.commands.contains("\"heal\":"), "{}", turn.commands);
+        // Лечение — сразу, а не командой после хода.
+        assert!(s.character("pc.nikis").unwrap().hit_points.current >= 7);
         assert!(!turn.commands.contains("damage"), "{}", turn.commands);
         // Спасбросок с целью-членом отряда — не урон.
         let turn = resolve_pool(&mut s, "[[1d20+2 > npc.brokk | спасбросок ЛОВ: Брокк]]", true);
         assert!(!turn.commands.contains("damage"), "{}", turn.commands);
-        let turn = resolve_pool(&mut s, "[[7 > npc.brokk | лечение: Валерия]]", true);
-        assert!(turn.commands.contains("\"heal\":7"), "{}", turn.commands);
+        let brokk = s.character("npc.brokk").unwrap().hit_points.max;
+        s.change_hp("npc.brokk", dnd_engine::HpChange::Damage(20)).unwrap();
+        resolve_pool(&mut s, "[[7 > npc.brokk | лечение: Валерия]]", true);
+        assert_eq!(s.character("npc.brokk").unwrap().hit_points.current, brokk - 13);
+    }
+
+    #[test]
+    fn heal_before_a_prepared_attack_raises_the_hero_first() {
+        let mut s = session();
+        crate::combat::run_combat(
+            &mut s,
+            &json!({"cmd":"combat","start":true,"foes":[{"name":"Вор","role":"ветеран"}]}),
+        )
+        .unwrap();
+        let max = s.character("pc.nikis").unwrap().hit_points.max;
+        s.change_hp("pc.nikis", dnd_engine::HpChange::Damage(max)).unwrap();
+        s.deal_dice_pool(4);
+        s.prepare_attacks();
+        let turn = resolve_pool(
+            &mut s,
+            "Валерия: [[2d4+5 > pc.nikis | лечение: Валерия]]. Вор стреляет: [[Вор: а1 → Никис]].",
+            true,
+        );
+        // Болт летит в героя на ногах: не «лежит на 0», не провал спасброска.
+        assert!(!turn.text.contains("лежит на 0"), "{}", turn.text);
+        let nikis = s.character("pc.nikis").unwrap();
+        assert_eq!(nikis.profile.death_failures, 0, "{}", turn.text);
+        assert!(!nikis.is_dead());
     }
 
     #[test]
