@@ -152,6 +152,9 @@ pub struct SaveData {
     /// Серия атак героя до броска урона (0.12.0).
     #[cfg_attr(feature = "serde", serde(default))]
     pub hero_series: Option<(String, Vec<(bool, String)>)>,
+    /// Броски мастера прошлого хода (0.13.0).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub last_turn_rolls: Vec<String>,
 }
 
 /// Итог загрузки.
@@ -378,7 +381,7 @@ impl Session {
         self.combat = save.combat;
         self.turn_out_of_game = false;
         self.turn_rolls.clear();
-        self.last_turn_rolls.clear();
+        self.last_turn_rolls = save.last_turn_rolls;
         self.chronicle_from = self.scene.day;
         self.turns_since_chronicle = 0;
         self.log(format!("Загружено сохранение: День {}", self.scene.day));
@@ -465,6 +468,7 @@ mod tests {
             unrewarded_battle: state.unrewarded_battle,
             last_long_rest: state.last_long_rest,
             hero_series: state.hero_series,
+            last_turn_rolls: state.last_turn_rolls,
         }
     }
 

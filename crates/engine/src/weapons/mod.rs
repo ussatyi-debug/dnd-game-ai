@@ -249,8 +249,14 @@ fn attack_of(c: &Character, w: &WeaponRow) -> Attack {
     } else {
         Ability::Strength
     };
-    let mut notes: Vec<&str> = w.properties.to_vec();
-    notes.push(FROM_INVENTORY);
+    let mut notes: Vec<String> = w.properties.iter().map(|p| (*p).to_string()).collect();
+    // Свойство мастерства (2024) — у классов с «Мастерством оружия» (0.13.0).
+    let mastery = c.profile.proficiencies.iter().any(|p| fold(&p.kind).contains("мастерство оруж"))
+        || c.profile.features.iter().any(|f| fold(&f.name).starts_with("мастерство оруж"));
+    if mastery && !w.mastery.is_empty() {
+        notes.push(format!("мастерство «{}»", w.mastery));
+    }
+    notes.push(FROM_INVENTORY.to_string());
     Attack {
         name: w.name.to_string(),
         ability: Some(ability),

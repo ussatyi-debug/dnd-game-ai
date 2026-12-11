@@ -2,7 +2,7 @@
 // описывает товар словами, урон и свойства игра дописывает сама из таблицы правил — точно и
 // одинаково с движком (там та же таблица и те же другие названия, crates/engine/src/weapons).
 
-import { ARMOR, WEAPONS } from "../data/rules/common.ts";
+import { ARMOR, MASTERY, WEAPONS } from "../data/rules/common.ts";
 import type { ArmorData, WeaponData } from "../data/rules/types.ts";
 
 const fold = (t: string) => t.toLowerCase().replace(/ё/g, "е");
@@ -99,7 +99,10 @@ export function goodsNote(line: string): string | null {
   const w = weaponFor(head);
   if (w) {
     const props = w.properties.length ? ` · ${w.properties.join(", ")}` : "";
-    return `${w.name}: ${w.damage} ${w.damageType}${props}${w.range ? ` (${w.range})` : ""}`;
+    // Свойство мастерства (2024) — для классов с «Мастерством оружия» (0.13.0).
+    const mastery = MASTERY[w.mastery]?.name ?? w.mastery;
+    const tail = mastery ? ` · мастерство «${mastery}»` : "";
+    return `${w.name}: ${w.damage} ${w.damageType}${props}${w.range ? ` (${w.range})` : ""}${tail}`;
   }
   const a = armorFor(head);
   if (!a) return null;

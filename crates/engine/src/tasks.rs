@@ -197,7 +197,7 @@ mod tests {
         let name = s.character(&id).unwrap().name.clone();
         let first = name.split(' ').next().unwrap().to_string();
         s.note_unmoved(&format!("{first} молча уходит за мальчишкой. Дождь стихает."));
-        assert_eq!(s.unmoved(), [name.clone()]);
+        assert_eq!(s.unmoved(), [name]);
         // Реплика и «рядом» — не уход.
         s.note_unmoved(&format!("— {first}, уходит он? {first} стоит рядом."));
         assert!(s.unmoved().is_empty());
