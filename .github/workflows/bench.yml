@@ -16,6 +16,13 @@ on:
       model:
         description: Модель
         default: claude-haiku-5-5
+      effort:
+        description: Глубина размышлений (пусто — как у модели; low, medium, high)
+        default: ""
+      examples:
+        description: Образцы ходов после кодекса (H8)
+        type: boolean
+        default: false
   push:
     branches: ["bench/**"]
 
@@ -48,7 +55,8 @@ jobs:
         run: |
           node --experimental-strip-types --no-warnings scripts/bench/run.ts \
             --runs "${{ inputs.runs || '3' }}" --cases "${{ inputs.cases || '' }}" \
-            --model "${{ inputs.model || 'claude-haiku-5-5' }}" --out bench-out
+            --model "${{ inputs.model || 'claude-haiku-5-5' }}" --effort "${{ inputs.effort || '' }}" \
+            ${{ inputs.examples && '--examples scripts/bench/examples.md' || '' }} --out bench-out
           cat bench-out/report.md >> "$GITHUB_STEP_SUMMARY"
       - name: Результаты — в ветку bench-results
         if: always()

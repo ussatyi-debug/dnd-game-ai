@@ -7,6 +7,8 @@
 //
 // Запуск (нужен собранный src/generated/engine-web.js и ключ):
 //   ANTHROPIC_API_KEY=… node --experimental-strip-types scripts/bench/run.ts [--runs 3] [--cases a,b] [--model claude-haiku-5-5] [--out bench-out]
+//   [--effort low|medium|high] — глубина размышлений (H6); [--examples scripts/bench/examples.md] — образцы ходов
+//   после кодекса (H8). Системные части — как в игре: каждая своим блоком кэша на час (H5).
 // Результат: <out>/report.md (таблица и итоги) и <out>/results.json (ответы целиком).
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -55,6 +57,9 @@ const opt = (name: string, def: string) => {
 const runs = Math.max(1, Number(opt("runs", "3")));
 const model = opt("model", "claude-haiku-5-5");
 const outDir = opt("out", "bench-out");
+const effort = opt("effort", "");
+const examplesPath = opt("examples", "");
+const examples = examplesPath ? readFileSync(examplesPath, "utf8").trim() : "";
 const only = opt("cases", "").split(",").map((s) => s.trim()).filter(Boolean);
 const key = process.env.ANTHROPIC_API_KEY ?? "";
 if (!key) {
@@ -66,19 +71,25 @@ const cases = (JSON.parse(readFileSync(new URL("./cases.json", import.meta.url),
   (c) => only.length === 0 || only.includes(c.id),
 );
 
-/** Запрос к Claude как в веб-версии: кодекс и снимок — один блок с меткой кэша. */
-async function gen(system: string, dialog: { role: "player" | "master"; text: string }[], usage: Usage): Promise<string> {
+/** Запрос к Claude как в игре: системные части — блоками с меткой кэша на час. */
+async function gen(system: string[], dialog: { role: "player" | "master"; text: string }[], usage: Usage): Promise<string> {
   const messages = dialog.map((m) => ({ role: m.role === "player" ? "user" : "assistant", content: m.text.trim() }));
   if (messages.at(-1)?.role === "assistant") messages.push({ role: "user", content: "Продолжай." });
   for (let attempt = 0; ; attempt++) {
     const res = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": key,
+        "anthropic-version": "2023-06-01",
+        "anthropic-beta": "extended-cache-ttl-2025-04-11",
+      },
       body: JSON.stringify({
         model,
         max_tokens: 8192,
-        system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
+        system: system.filter((t) => t.trim()).map((text) => ({ type: "text", text, cache_control: { type: "ephemeral", ttl: "1h" } })),
         messages,
+        ...(effort ? { output_config: { effort } } : {}),
       }),
     });
     if ((res.status === 429 || res.status >= 500) && attempt < 4) {
@@ -202,7 +213,7 @@ async function runCase(c: Case, run: number): Promise<Result> {
       const block = "```engine\n" + asks.map((s) => JSON.stringify(s)).join("\n") + "\n```";
       engine.call({ cmd: "master_apply", text: `Бросайте.\n${block}`, rolled: [], player: "" });
     }
-    const req = engine.call<{ system: string; turn: string }>({
+    const ctx = engine.call<{ system: string; system_parts?: string[]; turn: string }>({
       cmd: "master_context",
       query: c.player,
       kbExtra: "",
@@ -210,6 +221,9 @@ async function runCase(c: Case, run: number): Promise<Result> {
       shortSheet: false,
       narration: "normal",
     });
+    const parts = ctx.system_parts?.length ? [...ctx.system_parts] : [ctx.system];
+    if (examples) parts[0] = `${parts[0]}\n\n${examples}`;
+    const req = { system: parts, turn: ctx.turn };
     const history: { role: "player" | "master"; text: string }[] = [];
     for (const h of c.history ?? []) history.push({ role: "player", text: h.player }, { role: "master", text: h.master });
     history.push({ role: "player", text: req.turn });
@@ -318,9 +332,9 @@ const rows = results.map(
   (r) =>
     `| ${r.case} | ${r.run} | ${r.ok ? "" : "❌ " + (r.error ?? "")} | ${r.requests} | ${r.refusals.length} | ${r.repaired ? "да" : ""} | ${r.checked ? "да" : ""} | ${r.bare.length} | ${r.attacks} | ${r.hitsWithoutDamage.length} | ${r.silentFighters.join(", ")} | ${r.shortMultiattack.join(", ")} | ${r.ifHits} | ${r.fabricated.length} | ${r.usage.input + r.usage.cacheRead + r.usage.cacheWrite} / ${r.usage.output} | ${(r.ms / 1000).toFixed(0)} |`,
 );
-const cost = (sum((r) => r.usage.input) * 0.1 + sum((r) => r.usage.cacheWrite) * 0.125 + sum((r) => r.usage.cacheRead) * 0.01 + sum((r) => r.usage.output) * 0.5) / 1e6;
+const cost = (sum((r) => r.usage.input) * 0.1 + sum((r) => r.usage.cacheWrite) * 0.2 + sum((r) => r.usage.cacheRead) * 0.01 + sum((r) => r.usage.output) * 0.5) / 1e6;
 const report = [
-  `# Прогон ${model}: ${cases.length} ситуаций × ${runs}`,
+  `# Прогон ${model}${effort ? `, размышления ${effort}` : ""}${examples ? ", с образцами ходов" : ""}: ${cases.length} ситуаций × ${runs}`,
   "",
   `Ходов: ${results.length}, без ошибки: ${sum((r) => (r.ok ? 1 : 0))}. Запросов к модели: ${sum((r) => r.requests)}. Примерная цена: $${cost.toFixed(3)}.`,
   "",
