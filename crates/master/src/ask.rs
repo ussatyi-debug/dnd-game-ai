@@ -772,7 +772,9 @@ pub fn prepare(session: &Session, player_text: &str) -> (TurnAsk, String) {
     let Some(roll) = roll else {
         let shown: Vec<String> = numbers.iter().map(|n| n.value.to_string()).collect();
         let text = format!(
-            "{hand_mark}[ЧИСЛА В ЗАЯВКЕ: {} — бросок не определён]\n{player_text}",
+            "{hand_mark}[ЧИСЛА В ЗАЯВКЕ: {} — бросок не определён; атака или проверка — сначала \
+roll_total с what («атака: <оружие или заклинание>», навык), исход — по итогу движка, сам не решай]\n\
+{player_text}",
             shown.join(", ")
         );
         return (ask, text);
@@ -875,6 +877,7 @@ pub fn roll_total(session: &mut Session, cmd: &Value) -> Result<String, String> 
         dice: dice_kind(text_of(cmd, "kind"))?,
         level: level_of(cmd)?,
         count: count_of(cmd)?,
+        bonus: 0,
     };
     let total = cmd.get("total").and_then(Value::as_bool) == Some(true);
     let roll = roll_of(session, &ask, (mode, false), &numbers, total, PlayerRollSource::Total)?;
@@ -1370,7 +1373,7 @@ mod tests {
         // Бросок без навыка — путь C: пометка мастеру.
         let (ask, text) = prepare(&s, "осматриваюсь 18");
         assert!(ask.roll.is_none());
-        assert!(text.starts_with("[ЧИСЛА В ЗАЯВКЕ: 18 — бросок не определён]\n"), "{text}");
+        assert!(text.starts_with("[ЧИСЛА В ЗАЯВКЕ: 18 — бросок не определён;"), "{text}");
         // Без объявления «17» — не бросок.
         assert!(read(&s, "17").roll.is_none());
     }

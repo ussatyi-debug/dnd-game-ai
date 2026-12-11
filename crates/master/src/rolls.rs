@@ -1141,6 +1141,21 @@ fn push_text(out: &mut String, own_line: bool, chunk: &str) {
     }
 }
 
+/// Прибавка «Ученика жизни» к лечению пулом: лечащий из отряда назван в подписи и у него это
+/// умение — 2 + круг (круг из подписи, иначе 1).
+fn life_disciple_bonus(session: &Session, label: &str) -> i32 {
+    let low = fold(label);
+    let healer = session.party().iter().find(|c| {
+        c.name
+            .split(|ch: char| !ch.is_alphabetic())
+            .filter(|w| w.chars().count() > 3)
+            .any(|w| low.contains(&fold(w)))
+    });
+    let Some(c) = healer else { return 0 };
+    let level = circle_in(label).1.max(1);
+    healing_bonus(c, level).map_or(0, |(b, _)| b)
+}
+
 /// Лечение пулом члену отряда — сразу, в порядке рассказа, а не командой после хода: готовая
 /// атака ниже по тексту видит его уже на ногах (0.12.1, тест: «Лечащее слово» Валерии подняло
 /// Никиса, а болт ветерана после него посчитали ударом по лежащему — третий провал, смерть).
@@ -1682,7 +1697,14 @@ pub fn resolve_pool(session: &mut Session, text: &str, apply_damage: bool) -> Po
         if let (Some(id), true, false, None) = (&member, apply_damage, hidden, &missed) {
             if heal {
                 if total > 0 {
-                    heal_now(session, id, total);
+                    // Жрец Домена жизни лечит заклинанием: +2 + круг «Ученика жизни» (0.13.0,
+                    // тест на Sonnet: «Лечение ран» Брама — 6 хитов без прибавки). Круг — из
+                    // подписи («лечение: Брам, 2 круг»), иначе первый.
+                    let bonus = label.map_or(0, |l| life_disciple_bonus(session, l));
+                    if bonus > 0 {
+                        out.push_str(&format!(" (+{bonus} «Ученик жизни»)"));
+                    }
+                    heal_now(session, id, total + i64::from(bonus));
                 }
             } else if hurts {
                 commands.push(

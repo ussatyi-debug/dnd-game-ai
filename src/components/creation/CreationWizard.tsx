@@ -183,7 +183,16 @@ export default function CreationWizard({ onClose, onConfirm, companion, levelUp 
 
   /** Готовый герой: черновик заполнен целиком, открывается итоговый лист — можно сразу начать или поправить. */
   function chooseQuick(h: QuickHero) {
-    setDraft(quickDraft(h));
+    const d = quickDraft(h);
+    // Найм по предложению мастера: имя, пол и внешность — предложенного NPC, а не готового героя
+    // (0.13.0, тест на Sonnet: «Ганс» стал Хельмутом Варгом).
+    const r = companion?.request;
+    if (r) {
+      if (r.name) d.name = r.name;
+      if (r.gender === "f" || r.gender === "m") d.gender = r.gender;
+      if (r.appearance) d.appearance = r.appearance;
+    }
+    setDraft(d);
     setQuick(false);
     setStep("sheet");
     setError(null);

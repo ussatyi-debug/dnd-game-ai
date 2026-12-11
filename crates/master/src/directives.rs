@@ -1398,11 +1398,20 @@ fn drop_service_sentences(text: &str) -> String {
             && words.windows(2).any(|p| {
                 number(p[0]) && ["пункт", "очк", "хит"].iter().any(|k| p[1].starts_with(k))
             });
+        // «Очередь после вашей: Корвус, затем ветеран 1 (…)» — пересказ очереди боя; «Халька нет
+        // в игре» — слова о самой игре (0.13.0, тест 11.12.2026).
+        let queue = !s.trim_start().starts_with('—')
+            && words.first().is_some_and(|w| *w == "очередь")
+            && (s.contains(':') || words.iter().any(|w| *w == "после"));
+        let meta = !s.trim_start().starts_with('—')
+            && (low.contains("нет в игре") || low.contains("в игру не введ"));
         bare_total
             || told_total
             || note
             || about_player
             || told_points
+            || queue
+            || meta
             || words.iter().any(|w| WORDS.iter().any(|k| w.starts_with(k)))
     };
     let mut aside = false;
@@ -1430,21 +1439,117 @@ fn drop_service_sentences(text: &str) -> String {
         if empty_line && !aside {
             continue;
         }
-        if skip || !sentences(t).into_iter().any(service) {
-            out.push(line.to_string());
+        if skip {
+            out.push(speaker_aside(line));
             continue;
         }
-        let kept: Vec<&str> = sentences(t).into_iter().filter(|s| !service(s)).collect();
+        if !sentences(t).into_iter().any(service) {
+            out.push(told_total_prefix(line));
+            continue;
+        }
+        let kept: Vec<String> =
+            sentences(t).into_iter().filter(|s| !service(s)).map(told_total_prefix).collect();
         if !kept.is_empty() {
             out.push(kept.join(" "));
         }
     }
+    let out = repeated_paragraphs(out);
     let joined = out.join("\n");
     let mut text = joined.trim().to_string();
     while text.contains("\n\n\n") {
         text = text.replace("\n\n\n", "\n\n");
     }
     text
+}
+
+/// Итог проверки словами в начале фразы — «Пятнадцать хватает: вы не просто смотрите…» →
+/// «Вы не просто смотрите…» (0.13.0, тест 11.12.2026): итог уже показал движок.
+fn told_total_prefix(text: &str) -> String {
+    let t = text.trim_start();
+    let mut words = t.split_whitespace();
+    let first = words.next().unwrap_or("").to_lowercase();
+    let second =
+        words.next().unwrap_or("").trim_matches(|c: char| !c.is_alphabetic()).to_lowercase();
+    let number = first.chars().all(|c| c.is_ascii_digit())
+        || [
+            "пять",
+            "шесть",
+            "семь",
+            "восемь",
+            "девять",
+            "десять",
+            "одиннадц",
+            "двенадц",
+            "тринадц",
+            "четырнадц",
+            "пятнадц",
+            "шестнадц",
+            "семнадц",
+            "восемнадц",
+            "девятнадц",
+            "двадцат",
+            "тридцат",
+        ]
+        .iter()
+        .any(|n| first.starts_with(n));
+    let verdict =
+        ["хватает", "хватило", "достаточно", "мало", "маловато"].contains(&second.as_str());
+    if !(number && verdict) {
+        return text.to_string();
+    }
+    let Some(cut) = t.find([':', '—', ',']) else { return text.to_string() };
+    let rest = t[cut..].trim_start_matches([':', '—', ',', ' ']);
+    let mut chars = rest.chars();
+    match chars.next() {
+        Some(c) if c.is_lowercase() => c.to_uppercase().chain(chars).collect(),
+        Some(_) => rest.to_string(),
+        None => text.to_string(),
+    }
+}
+
+/// Пометка говорящего с описанием вместо имени — «> — [Корвус отвечает вам жестом: всё
+/// чисто]» — игрок видел скобки (0.12.0, тест на Sonnet). Такая строка становится обычным
+/// абзацем без скобок; пометка «[Имя, м]» не трогается.
+fn speaker_aside(line: &str) -> String {
+    let t = line.trim_start();
+    let Some(rest) = t.strip_prefix('>') else { return line.to_string() };
+    let rest = rest.trim_start().trim_start_matches(['—', '–', '-']).trim_start();
+    let Some(inner) = rest.strip_prefix('[') else { return line.to_string() };
+    let Some(close) = inner.find(']') else { return line.to_string() };
+    let tag = &inner[..close];
+    let after = inner[close + 1..].trim();
+    let gender = tag
+        .rsplit_once(',')
+        .is_some_and(|(_, g)| matches!(g.trim().trim_end_matches('.'), "м" | "ж" | "m" | "f"));
+    if gender {
+        return line.to_string();
+    }
+    let body = tag.trim().trim_end_matches(['.', ':']);
+    if after.is_empty() {
+        format!("{body}.")
+    } else {
+        format!("{body}: {after}")
+    }
+}
+
+/// Тот же абзац второй раз в ответе (0.12.0, тест на Sonnet: после ответа в два раунда абзац
+/// повторился) — второй убирается. Короткие строки (реплики, исходы) не трогаются.
+fn repeated_paragraphs(lines: Vec<String>) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    lines
+        .into_iter()
+        .filter(|l| {
+            let t = l.trim();
+            if t.chars().count() < 60 || t.starts_with('>') || t.contains('→') {
+                return true;
+            }
+            if seen.iter().any(|x| x == t) {
+                return false;
+            }
+            seen.push(t.to_string());
+            true
+        })
+        .collect()
 }
 
 /// Фразы строки: конец — «.», «!», «?» или «…» перед пробелом (знак остаётся при фразе).
@@ -2154,6 +2259,25 @@ mod tests {
             "Он оседает на колено."
         );
         assert_eq!(drop_service_sentences("Семь стражей у ворот."), "Семь стражей у ворот.");
+        assert_eq!(
+            drop_service_sentences("Пятнадцать хватает: вы считаете следы. Люк открыт."),
+            "Вы считаете следы. Люк открыт."
+        );
+        assert_eq!(
+            drop_service_sentences("Брокк падает. Очередь после вашей: Корвус, затем ветеран."),
+            "Брокк падает."
+        );
+        assert_eq!(drop_service_sentences("Бланки у вас, Халька нет в игре."), "");
+        assert_eq!(
+            drop_service_sentences("> — [Корвус отвечает вам жестом: всё чисто]"),
+            "Корвус отвечает вам жестом: всё чисто."
+        );
+        assert_eq!(drop_service_sentences("> — [Корвус, м] Чисто."), "> — [Корвус, м] Чисто.");
+        let long = "Над водой стелется туман, и в нём глухо стучат вёсла чужой лодки у причала.";
+        assert_eq!(
+            drop_service_sentences(&format!("{long}\n\nТишина.\n\n{long}")),
+            format!("{long}\n\nТишина.")
+        );
         // Строка исхода движка с «0 хитов» остаётся: игрок должен видеть, как пал герой.
         let fall = "Ветеран → Сэр Никис Стрэндж — 21 (попадание), урон 12 — Сэр Никис Стрэндж \
 падает без сознания (0 хитов)";
