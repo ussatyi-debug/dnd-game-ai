@@ -1267,10 +1267,19 @@ async fn ai_update(
 fn prompt_blocks(system: &[String], history: &[ai::ChatMessage]) -> Vec<ai::PromptBlock> {
     let chars = |s: &str| s.chars().count();
     let mut out: Vec<ai::PromptBlock> = match system {
-        [codex, snapshot, ..] => vec![
-            ai::PromptBlock { name: "кодекс".into(), chars: chars(codex) },
-            ai::PromptBlock { name: "снимок сцены".into(), chars: chars(snapshot) },
-        ],
+        [codex, snapshot, rest @ ..] => {
+            let mut blocks = vec![
+                ai::PromptBlock { name: "кодекс".into(), chars: chars(codex) },
+                ai::PromptBlock { name: "снимок сцены".into(), chars: chars(snapshot) },
+            ];
+            // Третий блок — правила хода боя, пока бой идёт (0.12.1).
+            if let Some(fight) = rest.first() {
+                blocks.push(ai::PromptBlock {
+                    name: "правила боя".into(), chars: chars(fight)
+                });
+            }
+            blocks
+        }
         _ => vec![ai::PromptBlock {
             name: "системный текст".into(),
             chars: system.iter().map(|s| s.chars().count()).sum(),

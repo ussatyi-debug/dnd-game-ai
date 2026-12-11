@@ -47,8 +47,8 @@ const TIME_REMINDER_TURNS: u32 = 8;
 pub struct MasterRequest {
     /// Весь системный текст одним куском (для провайдеров без раздельного кэша).
     pub system: String,
-    /// Те же блоки по отдельности: кодекс (не меняется всю игру) и снимок сцены с хроникой.
-    /// Claude кэширует каждый блок своей меткой.
+    /// Те же блоки по отдельности: кодекс (не меняется всю игру), снимок сцены с хроникой и,
+    /// пока идёт бой, правила хода боя. Claude кэширует каждый блок своей меткой.
     pub system_parts: Vec<String>,
     pub turn: String,
     /// Итог броска героя, внесённого движком в бой, — строкой в чат игрока: «атака: Никис →
@@ -487,6 +487,13 @@ fn codex(session: &Session) -> String {
         ),
         None => crate::codex::codex_text(None, hero_id),
     }
+}
+
+/// Правила хода боя для кампании сессии.
+fn combat_rules(session: &Session) -> String {
+    let hero = session.party().iter().find(|p| p.kind == CharacterKind::Player);
+    let hero_id = hero.map_or("pc.hero", |p| p.id.as_str());
+    crate::codex::combat_rules(session.campaign().is_none(), hero_id)
 }
 
 /// Снимок сцены с хроникой — второй блок системного текста: собирается при смене сцены,
@@ -1078,7 +1085,13 @@ pub fn master_request_narrated(
     let prepared = session.prepare_attacks();
     let turn = turn_message(session, &prepared, &memo, &player_text, kb_extra, two_step, narration);
     let fixed = format!("{}{}", codex(session), party_sheets(session, short_sheet));
-    let mut request = MasterRequest::new(vec![fixed, memo.system], turn);
+    let mut parts = vec![fixed, memo.system];
+    // Правила хода боя — третьим блоком, только пока бой идёт (решение владельца 11.12.2026):
+    // снимок сцены не пересобирается, когда бой начинается и кончается.
+    if session.combat().is_some() {
+        parts.push(combat_rules(session));
+    }
+    let mut request = MasterRequest::new(parts, turn);
     let shown: Vec<String> = session.hero_roll_shown().into_iter().chain(saves).collect();
     request.hero_roll = (!shown.is_empty()).then(|| shown.join("\n\n"));
     request
@@ -1520,6 +1533,29 @@ mod tests {
         let next = master_request(&mut s, "Утро", "", false, false);
         assert_ne!(first.system_parts[1], next.system_parts[1]);
         assert_eq!(first.system_parts[0], next.system_parts[0]);
+    }
+
+    #[test]
+    fn combat_rules_come_as_a_third_block_while_the_fight_lasts() {
+        let mut s = session();
+        let calm = master_request(&mut s, "Осматриваюсь", "", false, false);
+        assert_eq!(calm.system_parts.len(), 2);
+        assert!(!calm.system.contains("[ГОТОВЫЕ АТАКИ]"));
+        crate::apply_directives(
+            &mut s,
+            "```engine\n{\"cmd\":\"combat\",\"start\":true,\"foes\":[{\"name\":\"Бандит\",\"role\":\"бандит\"}]}\n```",
+        );
+        let fight = master_request(&mut s, "Бью бандита", "", false, false);
+        assert_eq!(fight.system_parts.len(), 3);
+        assert!(fight.system_parts[2].contains("[ГОТОВЫЕ АТАКИ]"));
+        // Кодекс и снимок сцены те же — кэш не пересобирается.
+        assert_eq!(calm.system_parts[..2], fight.system_parts[..2]);
+        crate::apply_directives(
+            &mut s,
+            "```engine\n{\"cmd\":\"combat\",\"end\":true,\"outcome\":\"бандит бежал\"}\n```",
+        );
+        let after = master_request(&mut s, "Перевожу дух", "", false, false);
+        assert_eq!(after.system_parts.len(), 2);
     }
 
     #[test]
