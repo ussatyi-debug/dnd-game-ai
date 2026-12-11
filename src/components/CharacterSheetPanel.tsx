@@ -3,6 +3,7 @@ import {
   LUCKY_ID,
   PACT_SLOTS_ID,
   signed,
+  speedText,
   type CharacterSheet,
   type InventoryView,
   type SheetDetails,
@@ -152,7 +153,7 @@ export default function CharacterSheetPanel({
           {[
             ["КД", String(sheet.armor_class)],
             ["Инициатива", signed(sheet.initiative)],
-            ["Скорость", `${sheet.speed_ft} фт`],
+            ["Скорость", speedText(sheet)],
           ].map(([label, value]) => (
             <div key={label} className="rounded-lg border border-edge py-2">
               <dt className="text-[11px] text-muted">{label}</dt>

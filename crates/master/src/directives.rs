@@ -1312,6 +1312,8 @@ pub fn apply_directives(session: &mut Session, reply: &str) -> MasterTurn {
     }
     if !text.trim().is_empty() {
         session.note_met_in_narration(&text);
+        // Спутник ушёл в рассказе без move — напоминание в следующий ход (0.13.0).
+        session.note_unmoved(&text);
     }
     // Попросил бросок словами, а expect_roll не прислал — движок объявит его сам по тексту
     // (0.11.1): игрок увидит, что и какими кубами бросать. Во втором шаге двухшагового хода
@@ -1402,7 +1404,7 @@ fn drop_service_sentences(text: &str) -> String {
         // в игре» — слова о самой игре (0.13.0, тест 11.12.2026).
         let queue = !s.trim_start().starts_with('—')
             && words.first().is_some_and(|w| *w == "очередь")
-            && (s.contains(':') || words.iter().any(|w| *w == "после"));
+            && (s.contains(':') || words.contains(&"после"));
         let meta = !s.trim_start().starts_with('—')
             && (low.contains("нет в игре") || low.contains("в игру не введ"));
         bare_total

@@ -172,10 +172,23 @@ pub struct CharacterSheet {
     pub armor_class: i32,
     pub initiative: i32,
     pub speed_ft: u32,
+    /// Скорость сейчас (0.13.0): −5 фт за уровень истощения; схвачен или опутан — 0.
+    pub speed_now: u32,
     pub resources: Vec<ResourcePool>,
 }
 
 impl Character {
+    /// Скорость с учётом истощения (−5 фт за уровень, 2024) и состояний «Схвачен», «Опутан»
+    /// (0) — 0.13.0.
+    pub fn speed_now(&self) -> u32 {
+        if crate::conditions::has(&self.profile.conditions, "схвачен")
+            || crate::conditions::has(&self.profile.conditions, "опутан")
+        {
+            return 0;
+        }
+        self.speed_ft.saturating_sub(5 * u32::from(self.profile.exhaustion))
+    }
+
     /// Общий уровень (сумма уровней классов).
     pub fn level(&self) -> u32 {
         self.classes.iter().map(|c| c.level).sum()
@@ -335,6 +348,7 @@ impl Character {
             armor_class: self.armor_class,
             initiative: self.initiative(),
             speed_ft: self.speed_ft,
+            speed_now: self.speed_now(),
             resources: self.resources.clone(),
         }
     }

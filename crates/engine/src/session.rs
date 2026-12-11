@@ -424,6 +424,9 @@ pub struct Session {
     /// NPC из «Мира» или журнала мастера, названные в рассказе, без карточки игрока
     /// «Известные NPC»: id карточки и сколько ходов уже напоминали (в сохранение не идёт).
     pub(crate) met_unknown: Vec<(String, u8)>,
+    /// Спутники, ушедшие или оставшиеся в рассказе прошлого хода без `move` (0.13.0; в
+    /// сохранение не идёт).
+    pub(crate) unmoved: Vec<String>,
     /// Номер первой записи базы в текущем ходу мастера.
     pub(crate) turn_note_start: u64,
     /// Броски мастера этого хода и прошлого (строки с подписями) — подсказка мастеру.
@@ -664,6 +667,7 @@ impl Session {
             battle_unrewarded_turns: 0,
             combat_xp_label: String::new(),
             met_unknown: Vec::new(),
+            unmoved: Vec::new(),
             turn_note_start: u64::MAX,
             turn_rolls: Vec::new(),
             last_turn_rolls: Vec::new(),

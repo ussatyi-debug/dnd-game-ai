@@ -35,6 +35,64 @@ impl CompanionTask {
 }
 
 impl Session {
+    /// Спутник в рассказе ушёл или остался в другом месте, а команды `move` нет — он по-прежнему
+    /// с героем (0.13.0, тест на Sonnet: «Юссач летит за мальчишкой» без `move`, через три хода
+    /// мастер нашёл его «на барже»). Вызывается после команд хода: кого переместили, тот уже не
+    /// с героем. Следующий ход — напоминание мастеру.
+    pub fn note_unmoved(&mut self, text: &str) {
+        const LEAVE: [&str; 14] = [
+            "уходит",
+            "ушел",
+            "ушла",
+            "улетает",
+            "улетел",
+            "летит за",
+            "уезжает",
+            "уехал",
+            "уплывает",
+            "отправляется",
+            "отправился",
+            "отправилась",
+            "остается стеречь",
+            "остается сторожить",
+        ];
+        let fold = |t: &str| t.to_lowercase().replace('ё', "е");
+        let Some(hero_at) =
+            self.party.iter().find(|c| c.kind == CharacterKind::Player).map(|c| c.location.clone())
+        else {
+            self.unmoved.clear();
+            return;
+        };
+        let story = fold(text);
+        let sentences: Vec<&str> =
+            story.split(['.', '!', '?', '\n']).filter(|s| !s.trim().is_empty()).collect();
+        self.unmoved = self
+            .party
+            .iter()
+            .filter(|c| c.kind != CharacterKind::Player && !c.is_dead() && c.location == hero_at)
+            .filter(|c| {
+                let stem: String = c
+                    .name
+                    .split(|ch: char| !ch.is_alphabetic())
+                    .find(|w| w.chars().count() >= 4)
+                    .map(|w| fold(w).chars().take(4).collect())
+                    .unwrap_or_default();
+                !stem.is_empty()
+                    && sentences.iter().any(|s| {
+                        s.contains(&stem)
+                            && !s.trim_start().starts_with('—')
+                            && LEAVE.iter().any(|w| s.contains(w))
+                    })
+            })
+            .map(|c| c.name.clone())
+            .collect();
+    }
+
+    /// Кто из спутников ушёл в рассказе прошлого хода без `move`.
+    pub fn unmoved(&self) -> &[String] {
+        &self.unmoved
+    }
+
     /// Поручения членов отряда.
     pub fn tasks(&self) -> &[CompanionTask] {
         &self.tasks
@@ -130,6 +188,19 @@ mod tests {
 
     fn session() -> Session {
         Session::demo(Xoshiro256::from_seed(11))
+    }
+
+    #[test]
+    fn companion_leaving_in_the_story_without_move_is_noted() {
+        let mut s = session();
+        let id = companion(&s);
+        let name = s.character(&id).unwrap().name.clone();
+        let first = name.split(' ').next().unwrap().to_string();
+        s.note_unmoved(&format!("{first} молча уходит за мальчишкой. Дождь стихает."));
+        assert_eq!(s.unmoved(), [name.clone()]);
+        // Реплика и «рядом» — не уход.
+        s.note_unmoved(&format!("— {first}, уходит он? {first} стоит рядом."));
+        assert!(s.unmoved().is_empty());
     }
 
     fn companion(s: &Session) -> String {

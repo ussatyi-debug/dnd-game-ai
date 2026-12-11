@@ -76,6 +76,8 @@ export interface CharacterSheet {
   armor_class: number;
   initiative: number;
   speed_ft: number;
+  /** Скорость сейчас: истощение, «Схвачен», «Опутан» (0.13.0). */
+  speed_now?: number;
   resources: ResourcePool[];
 }
 
@@ -1028,6 +1030,12 @@ export function undoMasterTurn(): Promise<string[]> {
 
 export function signed(value: number): string {
   return value >= 0 ? `+${value}` : `−${Math.abs(value)}`;
+}
+
+/** Скорость листа: «30 фт», а с истощением или «Схвачен» — «20 фт (из 30)» (0.13.0). */
+export function speedText(sheet: { speed_ft: number; speed_now?: number }): string {
+  const now = sheet.speed_now ?? sheet.speed_ft;
+  return now === sheet.speed_ft ? `${sheet.speed_ft} фт` : `${now} фт (из ${sheet.speed_ft})`;
 }
 
 // ИИ-мастер: в приложениях запросы к провайдерам и ключи — на стороне Rust, в веб-версии —

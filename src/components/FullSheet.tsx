@@ -8,6 +8,7 @@ import {
   errorText,
   inventory as loadInventory,
   signed,
+  speedText,
   spellbook,
   type CharacterSheet,
   type InventoryView,
@@ -140,7 +141,7 @@ export function FullSheet({
               ["Хиты", `${data.sheet.hit_points.current}/${data.sheet.hit_points.max}${data.sheet.hit_points.temporary ? ` +${data.sheet.hit_points.temporary}` : ""}`],
               ["КД", String(data.sheet.armor_class)],
               ["Иниц.", signed(data.sheet.initiative)],
-              ["Скорость", `${data.sheet.speed_ft} фт`],
+              ["Скорость", speedText(data.sheet)],
             ].map(([label, value]) => (
               <div key={label} className="rounded-lg border border-edge py-1.5">
                 <dt className="text-[11px] text-muted">{label}</dt>

@@ -865,6 +865,12 @@ move к герою; весть или задержка — расскажи; в�
     if !met.is_empty() {
         reminders.push(met_reminder(&met));
     }
+    for name in session.unmoved() {
+        reminders.push(format!(
+            "в рассказе прошлого хода {name} ушёл или остался в другом месте, а move не было — \
+движок держит его с героем; если он не здесь, пришли {{\"cmd\":\"move\",\"character\":\"…\",\"location\":\"…\"}}"
+        ));
+    }
     block(&mut out, "НАПОМИНАНИЯ", &reminders);
     let found: Vec<String> = session
         .notes_matching(player_text, NoteLayer::Master)
