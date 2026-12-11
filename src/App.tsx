@@ -1712,7 +1712,9 @@ export default function App() {
             }}
             onSend={send}
             heroFallen={(() => {
-              const hero = party?.members.find((m) => m.kind === "player" && m.dead);
+              // Меньше минуты после гибели — окно «Возрождения», игра идёт (решение владельца
+              // 11.12.2026).
+              const hero = party?.members.find((m) => m.kind === "player" && m.dead && !m.revivable);
               if (!hero) return null;
               return {
                 name: hero.name,

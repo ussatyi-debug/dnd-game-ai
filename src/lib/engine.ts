@@ -126,6 +126,8 @@ export interface PartyMember {
   task?: string | null;
   /** Погиб (три провала спасбросков от смерти или слово мастера), 0.11.3. */
   dead?: boolean;
+  /** Погиб меньше минуты назад: «Возрождение» ещё вернёт (11.12.2026). */
+  revivable?: boolean;
 }
 
 export interface PartyView {

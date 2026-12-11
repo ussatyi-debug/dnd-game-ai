@@ -1645,8 +1645,17 @@ impl Session {
                         && c.kind != crate::character::CharacterKind::Familiar
                 })
                 .map(|c| {
+                    // Герой без сознания приказов не даёт: спутник с лечением идёт поднимать его
+                    // сам, даже с поста или поручения (решение владельца 11.12.2026; тест на
+                    // Sonnet: Гюнтер с Наложением рук четыре хода стерёг пленного у двери).
+                    let who = if c.kind == crate::character::CharacterKind::Player {
+                        "герой без сознания приказов не даёт — спутник с лечением (заклинание, \
+Наложение рук, зелье) сам идёт поднимать его в свой ход, даже с поста или поручения"
+                    } else {
+                        "спутник с лечением может сделать это в свой ход"
+                    };
                     format!(
-                        "{} на 0 хитов в бою: спасброски от смерти — успехов {}, провалов {} из 3; удар по лежащему — провал. Поднять — любым лечением: спутник с лечением может сделать это в свой ход",
+                        "{} на 0 хитов в бою: спасброски от смерти — успехов {}, провалов {} из 3; удар по лежащему — провал. Поднять — любым лечением: {who}",
                         c.name, c.profile.death_successes, c.profile.death_failures
                     )
                 })
@@ -1667,7 +1676,7 @@ impl Session {
                     // кончился — и стабилизировал его рассказом, без отметки в листе).
                     let saves = if c.kind == crate::character::CharacterKind::Player {
                         format!(
-                            "; пока не стабилизирован — спасбросок от смерти каждый ход (expect_roll «спасбросок от смерти»; успехов {}, провалов {} из 3)",
+                            "; пока не стабилизирован — спасбросок от смерти каждый ход (expect_roll «спасбросок от смерти»; успехов {}, провалов {} из 3); спутник рядом сам идёт его поднимать",
                             c.profile.death_successes, c.profile.death_failures
                         )
                     } else {
@@ -1684,8 +1693,23 @@ impl Session {
 
     /// Строки мастеру о погибших членах отряда: сколько прошло и действует ли ещё
     /// «Возрождение» (10 раундов — минута; сменился день или часы ушли дальше минуты — нет).
-    pub fn revival_lines(&self) -> Vec<String> {
+    /// Член отряда погиб меньше минуты назад (10 раундов, тот же день и не больше минуты по
+    /// часам сцены): «Возрождение» ещё действует.
+    pub fn revival_open(&self, id: &str) -> bool {
+        let Ok(c) = self.character(id) else { return false };
+        if !c.is_dead() {
+            return false;
+        }
         let now_min = self.scene.time.as_deref().and_then(crate::clock::minutes);
+        let p = &c.profile;
+        let clock_gone = p.dead_at.is_some_and(|(day, at)| {
+            day != self.scene.day
+                || matches!((at, now_min), (Some(a), Some(n)) if n - i64::from(a) >= 1)
+        });
+        p.dead_rounds.unwrap_or(0) <= 10 && !clock_gone
+    }
+
+    pub fn revival_lines(&self) -> Vec<String> {
         self.party
             .iter()
             .filter(|c| c.is_dead())
@@ -1693,14 +1717,18 @@ impl Session {
                 let p = &c.profile;
                 let word = if p.gender == "f" { "мертва" } else { "мёртв" };
                 let rounds = p.dead_rounds.unwrap_or(0);
-                let clock_gone = p.dead_at.is_some_and(|(day, at)| {
-                    day != self.scene.day
-                        || matches!((at, now_min), (Some(a), Some(n)) if n - i64::from(a) >= 1)
-                });
-                if rounds <= 10 && !clock_gone {
+                if self.revival_open(&c.id) {
+                    // Герой: кампания ещё не окончена — спутник с «Возрождением» идёт к нему сам
+                    // (решения владельца 11.12.2026).
+                    let hero = if c.kind == crate::character::CharacterKind::Player {
+                        "; герой приказов не даёт — спутник с «Возрождением» сам идёт к нему в \
+свой ход; не вернут за минуту — кампания окончена"
+                    } else {
+                        ""
+                    };
                     format!(
                         "{} {word} около {rounds} раунд(ов), меньше минуты: «Возрождение» (3 круг, \
-алмаз 300 зм) ещё вернёт — срок 10 раундов",
+алмаз 300 зм) ещё вернёт — срок 10 раундов (вернул: condition remove «Мёртв», hp heal 1){hero}",
                         c.name
                     )
                 } else {

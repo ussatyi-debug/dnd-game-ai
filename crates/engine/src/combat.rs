@@ -2798,6 +2798,27 @@ mod tests {
     }
 
     #[test]
+    fn dead_hero_keeps_the_revival_window_and_companions_are_told() {
+        let mut s = session();
+        let hero = s.party().iter().find(|c| c.kind == CharacterKind::Player).unwrap().id.clone();
+        s.start_combat(vec![foe("Тролль", 94)], false, &[]).unwrap();
+        s.change_hp(&hero, crate::master_ops::HpChange::Damage(500)).unwrap();
+        let line = s.downed_lines().join("\n");
+        assert!(line.contains("сам идёт поднимать"), "{line}");
+        crate::master_ops::mark_dead(&mut s.character_mut(&hero).unwrap().profile);
+        s.commit_master_turn(s.checkpoint(), Vec::new());
+        assert!(s.revival_open(&hero));
+        assert!(s.party_view().members.iter().any(|m| m.id == hero && m.dead && m.revivable));
+        assert!(s.revival_lines().join("\n").contains("кампания окончена"));
+        for _ in 0..12 {
+            s.turn_others_acted = true;
+            s.commit_master_turn(s.checkpoint(), Vec::new());
+        }
+        assert!(!s.revival_open(&hero));
+        assert!(s.party_view().members.iter().any(|m| m.id == hero && m.dead && !m.revivable));
+    }
+
+    #[test]
     fn revivify_window_counts_rounds_since_death() {
         let mut s = session();
         let mate = s

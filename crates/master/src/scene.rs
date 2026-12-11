@@ -1086,7 +1086,11 @@ pub fn master_request_narrated(
 
 /// Герой игрока мёртв (0.11.3).
 pub fn hero_dead(session: &Session) -> bool {
-    session.party().iter().any(|c| c.kind == dnd_engine::CharacterKind::Player && c.is_dead())
+    // Меньше минуты после гибели — ещё не конец: «Возрождение» вернёт (решение владельца
+    // 11.12.2026); мастер видит срок в строке отряда.
+    session.party().iter().any(|c| {
+        c.kind == dnd_engine::CharacterKind::Player && c.is_dead() && !session.revival_open(&c.id)
+    })
 }
 
 /// Ответ движка на запрос мастера `query`.

@@ -165,6 +165,10 @@ pub struct PartyMember {
     pub task: Option<String>,
     /// Погиб (три провала спасбросков от смерти или слово мастера), 0.11.3.
     pub dead: bool,
+    /// Погиб меньше минуты назад: «Возрождение» ещё вернёт (решение владельца 11.12.2026 —
+    /// гибель героя заканчивает кампанию, только когда окно прошло).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub revivable: bool,
 }
 
 /// Окно «Отряд»: сцена, участники, итог казны.
@@ -1097,6 +1101,7 @@ impl Session {
                 key_resources: c.resources().iter().take(3).cloned().collect(),
                 task: self.task_of(&c.id).map(|t| t.text.clone()),
                 dead: c.is_dead(),
+                revivable: c.is_dead() && self.revival_open(&c.id),
             })
             .collect();
         PartyView {
