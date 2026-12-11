@@ -341,6 +341,13 @@ pub struct ExpectedRoll {
     /// Цель атаки или урона героя («атака: Кинжал → Арбалетчик», 0.11.1); пусто — не названа.
     #[cfg_attr(feature = "serde", serde(default))]
     pub target: String,
+    /// d4 «Благословения» (+) или «Порчи» (−), брошенный движком при объявлении (0.13.0): идёт
+    /// в итог броска героя.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub bonus: i32,
+    /// Почему режим и прибавка: «помеха: атакующий лежит; +d4 «Благословения»».
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub note: String,
 }
 
 /// Состояние сессии.
@@ -605,6 +612,12 @@ pub struct MasterMemo {
 }
 
 impl Session {
+    /// Бросок одного куба генератором сессии (0.13.0: d4 «Благословения» героя).
+    pub fn roll_die(&mut self, sides: u32) -> u32 {
+        use crate::rng::DiceRng;
+        self.rng.roll_die(sides)
+    }
+
     pub fn new(
         rng: Xoshiro256,
         mut scene: Scene,

@@ -26,6 +26,7 @@ pub mod character;
 pub mod check;
 pub mod clock;
 pub mod combat;
+pub mod conditions;
 pub mod creation;
 pub mod error;
 pub mod experience;

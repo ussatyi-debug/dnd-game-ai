@@ -27,6 +27,8 @@ pub struct PreparedOption {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreparedSlot {
     pub d20: [u32; 2],
+    /// d4 «Благословения» или «Порчи» — брошен заранее, идёт в итог, если боец под ними.
+    pub d4: u32,
     pub options: Vec<PreparedOption>,
     pub used: bool,
 }
@@ -73,6 +75,8 @@ struct Target {
     hp: Option<i64>,
     /// Провалы спасбросков от смерти у лежащего.
     fails: u8,
+    /// Состояния цели (0.13.0): помеху и преимущество от них движок учитывает сам.
+    conditions: Vec<String>,
 }
 
 fn fold(text: &str) -> String {
@@ -169,6 +173,58 @@ fn hits(nat: u32, total: i64, ac: i32) -> (bool, bool) {
     (nat != 1 && total >= i64::from(ac), false)
 }
 
+/// Куб и итог атаки с учётом состояний: преимущество — больший из двух d20, помеха — меньший,
+/// d4 «Благословения» — плюсом, «Порчи» — минусом. Третье — пометка для журнала.
+fn roll_with(
+    d20: [u32; 2],
+    d4: u32,
+    effects: &crate::conditions::RollEffects,
+    bonus: i32,
+) -> (u32, i64, String) {
+    use crate::conditions::Mode;
+    let (nat, mut parts) = match effects.mode() {
+        Mode::Advantage => (
+            d20[0].max(d20[1]),
+            vec![format!(
+                "преимущество: {} и {} — {}",
+                d20[0],
+                d20[1],
+                effects.advantage.join(", ")
+            )],
+        ),
+        Mode::Disadvantage => (
+            d20[0].min(d20[1]),
+            vec![format!("помеха: {} и {} — {}", d20[0], d20[1], effects.disadvantage.join(", "))],
+        ),
+        Mode::Normal if !effects.advantage.is_empty() => (
+            d20[0],
+            vec![format!(
+                "преимущество ({}) и помеха ({}) гасят друг друга",
+                effects.advantage.join(", "),
+                effects.disadvantage.join(", ")
+            )],
+        ),
+        Mode::Normal => (d20[0], Vec::new()),
+    };
+    let mut total = i64::from(nat) + i64::from(bonus);
+    match effects.bless {
+        1 => {
+            total += i64::from(d4);
+            parts.push(format!("+{d4} «Благословения» (d4)"));
+        }
+        -1 => {
+            total -= i64::from(d4);
+            parts.push(format!("−{d4} «Порчи» (d4)"));
+        }
+        _ => {}
+    }
+    if effects.auto_crit {
+        parts.push("вплотную попадание — крит".into());
+    }
+    let mode = if parts.is_empty() { String::new() } else { format!(" [{}]", parts.join("; ")) };
+    (nat, total, mode)
+}
+
 /// Исход одного варианта по всем целям словами.
 fn verdict(nat: u32, total: i64, targets: &[Target]) -> String {
     if nat == 20 {
@@ -197,6 +253,31 @@ fn verdict(nat: u32, total: i64, targets: &[Target]) -> String {
 }
 
 impl Session {
+    /// Помеха, преимущество, автокрит и d4 атаки бойца по цели (0.13.0): состояния атакующего
+    /// и цели, лежащий на 0 хитов — без сознания, условия мастера после «|».
+    fn attack_effects(
+        &self,
+        actor: &str,
+        attack: &FighterAttack,
+        target: &Target,
+        mods: &str,
+    ) -> crate::conditions::RollEffects {
+        let melee = crate::conditions::melee_by_range(&attack.kind, &attack.reach);
+        let mut target_conditions = target.conditions.clone();
+        if target.downed && !crate::conditions::has(&target_conditions, "без сознания") {
+            target_conditions.push("Без сознания".into());
+        }
+        let mut e =
+            crate::conditions::attack(&self.fighter_conditions(actor), &target_conditions, melee);
+        if mods.contains("помех") {
+            e.disadvantage.push("по слову мастера".into());
+        }
+        if mods.contains("преимущ") {
+            e.advantage.push("по слову мастера".into());
+        }
+        e
+    }
+
     /// Атаки бойца на ход: у противника — из боя (бестиарий, мастер), у спутника — из листа.
     fn fighter_plan(&self, party_id: &str, plan: &AttackPlan) -> AttackPlan {
         if party_id.is_empty() {
@@ -276,6 +357,7 @@ impl Session {
                         downed: false,
                         hp: f.hp_left(),
                         fails: 0,
+                        conditions: f.conditions.clone(),
                     });
                 }
             } else if let Some(c) = self.party.iter().find(|c| c.id == f.party_id) {
@@ -288,6 +370,7 @@ impl Session {
                     downed: c.hit_points.current == 0,
                     hp: Some(i64::from(c.hit_points.current) + i64::from(c.hit_points.temporary)),
                     fails: c.profile.death_failures,
+                    conditions: c.profile.conditions.clone(),
                 });
             }
         }
@@ -343,12 +426,13 @@ impl Session {
                 let mut slots = Vec::new();
                 for i in 0..plan.per_turn() {
                     let d20 = [self.rng.roll_die(20), self.rng.roll_die(20)];
+                    let d4 = self.rng.roll_die(4);
                     let mut options = Vec::new();
                     for attack in plan.options(i).into_iter().take(MAX_OPTIONS).cloned() {
                         let (damage, crit_damage) = self.roll_damage(&attack);
                         options.push(PreparedOption { attack, damage, crit_damage });
                     }
-                    slots.push(PreparedSlot { d20, options, used: false });
+                    slots.push(PreparedSlot { d20, d4, options, used: false });
                 }
                 prepared.fighters.push(PreparedFighter { name, side, slots, waited: false });
             }
@@ -370,11 +454,30 @@ impl Session {
             let first = f.slots[0].options.first().map(|o| o.attack.short()).unwrap_or_default();
             out.push(format!("{} — атак за ход: {} ({first}):", f.name, f.slots.len()));
             for (i, slot) in f.slots.iter().enumerate() {
-                let nat = slot.d20[0];
                 let mut parts = Vec::new();
                 for o in &slot.options {
-                    let total = i64::from(nat) + i64::from(o.attack.bonus);
-                    let mut text = verdict(nat, total, &targets);
+                    // Состояния самого бойца (ослеплён, лежит, благословлён) — для всех целей;
+                    // цели с особыми состояниями и лежащие на 0 — отдельно (0.13.0).
+                    let plain_target = Target {
+                        name: String::new(),
+                        ac: 0,
+                        downed: false,
+                        hp: None,
+                        fails: 0,
+                        conditions: Vec::new(),
+                    };
+                    let base = self.attack_effects(&f.name, &o.attack, &plain_target, "");
+                    let (special, plain): (Vec<&Target>, Vec<&Target>) =
+                        targets.iter().partition(|t| {
+                            let e = self.attack_effects(&f.name, &o.attack, t, "");
+                            t.downed || e.mode() != base.mode() || e.auto_crit
+                        });
+                    let plain: Vec<Target> = plain.into_iter().cloned().collect();
+                    let (nat, total, mode) = roll_with(slot.d20, slot.d4, &base, o.attack.bonus);
+                    let mut text = verdict(nat, total, &plain);
+                    if !mode.is_empty() {
+                        text.push_str(&mode);
+                    }
                     if slot.options.len() > 1 {
                         text = format!("{} {text}", o.attack.name);
                     }
@@ -383,9 +486,9 @@ impl Session {
                         text.push_str(&format!("; урон {dmg}"));
                         // Кто от этого удара упадёт — мастер видит до рассказа (0.12.0, тест:
                         // «Корвус падает без сознания», а рассказ — «продолжает стоять»).
-                        let falls: Vec<&str> = targets
+                        let falls: Vec<&str> = plain
                             .iter()
-                            .filter(|t| !t.downed && (nat == 20 || total >= i64::from(t.ac)))
+                            .filter(|t| nat == 20 || total >= i64::from(t.ac))
                             .filter(|t| t.hp.is_some_and(|hp| hp <= dmg))
                             .map(|t| t.name.as_str())
                             .collect();
@@ -393,32 +496,50 @@ impl Session {
                             text.push_str(&format!(" — упадёт: {}", falls.join(", ")));
                         }
                     }
-                    // Лежащий на 0 — с преимуществом: второй куб.
-                    for t in targets.iter().filter(|t| t.downed) {
-                        let adv = slot.d20[0].max(slot.d20[1]);
-                        let total = i64::from(adv) + i64::from(o.attack.bonus);
-                        let (hit, crit) = hits(adv, total, t.ac);
-                        // Третий провал — смерть: мастер видит это до рассказа (0.12.0, тест на
-                        // Sonnet: рассказ «ещё один провал станет последним», а герой погиб).
-                        let fails = t.fails.saturating_add(match (hit, crit) {
-                            (true, true) => 2,
-                            (true, false) => 1,
-                            _ => 0,
-                        });
-                        let dies = if hit && fails >= 3 {
-                            " — третий провал: умрёт"
-                        } else {
-                            ""
-                        };
+                    for t in special {
+                        let e = self.attack_effects(&f.name, &o.attack, t, "");
+                        let (nat, total, mode) = roll_with(slot.d20, slot.d4, &e, o.attack.bonus);
+                        let (hit, crit) = hits(nat, total, t.ac);
+                        let crit = crit || (hit && e.auto_crit);
+                        if t.downed {
+                            // Третий провал — смерть: мастер видит это до рассказа (0.12.0, тест
+                            // на Sonnet: рассказ «ещё один провал станет последним», а герой
+                            // погиб).
+                            let fails = t.fails.saturating_add(match (hit, crit) {
+                                (true, true) => 2,
+                                (true, false) => 1,
+                                _ => 0,
+                            });
+                            let dies = if hit && fails >= 3 {
+                                " — третий провал: умрёт"
+                            } else {
+                                ""
+                            };
+                            text.push_str(&format!(
+                                "; по лежащему {}{mode} — {total}: {}{dies}",
+                                t.name,
+                                match (hit, crit) {
+                                    (true, true) => "крит, два провала спасброска",
+                                    (true, false) => "попадание, провал спасброска",
+                                    _ => "промах",
+                                }
+                            ));
+                            continue;
+                        }
+                        let dmg = if crit { o.crit_damage } else { o.damage };
+                        let falls = hit && t.hp.is_some_and(|hp| hp <= dmg);
                         text.push_str(&format!(
-                            "; по лежащему {} (преимущество) — {total}: {}{dies}",
+                            "; по {}{mode} — {total}: {}",
                             t.name,
                             match (hit, crit) {
-                                (true, true) => "крит, два провала спасброска",
-                                (true, false) => "попадание, провал спасброска",
-                                _ => "промах",
+                                (true, true) => format!("крит, урон {dmg}"),
+                                (true, false) => format!("попадание, урон {dmg}"),
+                                _ => "промах".to_string(),
                             }
                         ));
+                        if falls {
+                            text.push_str(&format!(" — упадёт: {}", t.name));
+                        }
                     }
                     parts.push(text);
                 }
@@ -542,17 +663,12 @@ impl Session {
             let digits: String = mods[pos..].chars().filter(char::is_ascii_digit).take(1).collect();
             cover = digits.parse::<i32>().unwrap_or(2);
         }
-        let disadvantage = mods.contains("помех");
-        let advantage = mods.contains("преимущ") || target.downed;
-        let (nat, mode) = match (advantage, disadvantage) {
-            (true, false) => {
-                (d20[0].max(d20[1]), format!(" [преимущество: {} и {}]", d20[0], d20[1]))
-            }
-            (false, true) => (d20[0].min(d20[1]), format!(" [помеха: {} и {}]", d20[0], d20[1])),
-            _ => (d20[0], String::new()),
-        };
-        let total = i64::from(nat) + i64::from(option.attack.bonus);
+        // Состояния атакующего и цели — помеха, преимущество, автокрит, d4 (0.13.0).
+        let effects = self.attack_effects(&actor, &option.attack, &target, &mods);
+        let d4 = slot.d4;
+        let (nat, total, mode) = roll_with(d20, d4, &effects, option.attack.bonus);
         let (hit, crit) = hits(nat, total, target.ac + cover);
+        let crit = crit || (hit && effects.auto_crit);
         let ac_text = if cover > 0 {
             format!("{} + {cover} укрытие", target.ac)
         } else {
@@ -1039,6 +1155,53 @@ mod tests {
         assert_eq!(s.prepared_missing(), (vec![corvus], vec!["Тролль: 1 из 3".to_string()]));
         assert!(s.prepared_used());
         assert!(s.has_prepared("Тролль") && !s.has_prepared("Гидра"));
+    }
+
+    #[test]
+    fn conditions_shape_prepared_attacks() {
+        let mut s = session();
+        s.start_combat(vec![troll()], false, &[]).unwrap();
+        // Ослеплённый тролль бьёт с помехой — меньший из двух d20.
+        s.set_fighter_condition("Тролль", "ослеплён", true).unwrap();
+        let lines = s.prepare_attacks().join("\n");
+        assert!(lines.contains("помеха") && lines.contains("атакующий ослеплён"), "{lines}");
+        let troll = |s: &Session| {
+            s.prepared
+                .as_ref()
+                .unwrap()
+                .fighters
+                .iter()
+                .find(|f| f.name == "Тролль")
+                .unwrap()
+                .clone()
+        };
+        let slot = troll(&s).slots[0].clone();
+        let hit = s.resolve_prepared("Тролль: а1 → Никис").unwrap().unwrap();
+        assert_eq!(hit.d20, Some(slot.d20[0].min(slot.d20[1])), "{}", hit.line);
+        // Благословлённый — d4 в итог.
+        s.set_fighter_condition("Тролль", "ослеплён", false).unwrap();
+        s.set_fighter_condition("Тролль", "благословение", true).unwrap();
+        let slot = troll(&s).slots[1].clone();
+        let hit = s.resolve_prepared("Тролль: а2 → Никис").unwrap().unwrap();
+        assert_eq!(hit.total, i64::from(slot.d20[0]) + 7 + i64::from(slot.d4), "{}", hit.line);
+        assert!(hit.line.contains("«Благословения»"), "{}", hit.line);
+        // Неизвестное состояние — отказ; член отряда через бой не правится.
+        assert!(s.set_fighter_condition("Тролль", "Злой", true).is_err());
+    }
+
+    #[test]
+    fn stunned_foe_does_not_attack_and_prone_hero_is_hit_with_advantage() {
+        let mut s = session();
+        s.start_combat(vec![troll()], false, &[]).unwrap();
+        s.set_fighter_condition("Тролль", "оглушён", true).unwrap();
+        assert!(s.fighter_incapacitated("Тролль"));
+        assert!(!s.prepare_attacks().join("\n").contains("Тролль — атак"));
+        let mut s = session();
+        s.start_combat(vec![troll()], false, &[]).unwrap();
+        let hero = s.party().iter().find(|c| c.kind == CharacterKind::Player).unwrap().id.clone();
+        s.set_condition(&hero, "сбит с ног", true).unwrap();
+        let lines = s.prepare_attacks().join("\n");
+        assert!(lines.contains("цель лежит, удар вплотную"), "{lines}");
     }
 
     #[test]

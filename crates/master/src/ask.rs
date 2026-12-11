@@ -432,10 +432,35 @@ struct RollAsk {
     level: u8,
     /// Бросков за раз (лучи, атаки, попадания); 0 и 1 — один.
     count: u32,
+    /// d4 «Благословения» или «Порчи», брошенный движком при объявлении (0.13.0).
+    bonus: i32,
+}
+
+/// Бросок героя по числам игрока с d4 «Благословения» или «Порчи» (0.13.0): d4 идёт в
+/// модификатор броска d20, в строке — пометкой.
+fn roll_of(
+    session: &Session,
+    ask: &RollAsk,
+    mode: (Mode, bool),
+    numbers: &[Num],
+    total: bool,
+    source: PlayerRollSource,
+) -> Result<PlayerRoll, String> {
+    let mut roll = roll_of_raw(session, ask, mode, numbers, total, source)?;
+    if ask.bonus != 0 && roll.d20 && !roll.given_total {
+        roll.modifier += ask.bonus;
+        let word = if ask.bonus > 0 {
+            format!("«Благословение» +{} (d4)", ask.bonus)
+        } else {
+            format!("«Порча» {} (d4)", ask.bonus)
+        };
+        roll.mode = if roll.mode.is_empty() { word } else { format!("{}, {word}", roll.mode) };
+    }
+    Ok(roll)
 }
 
 /// Бросок героя по числам игрока. Ошибка — почему итога нет.
-fn roll_of(
+fn roll_of_raw(
     session: &Session,
     ask: &RollAsk,
     (mode, lucky): (Mode, bool),
@@ -729,6 +754,7 @@ pub fn prepare(session: &Session, player_text: &str) -> (TurnAsk, String) {
                 dice: e.dice.clone(),
                 level: e.level,
                 count: e.count,
+                bonus: e.bonus,
             };
             roll_of(session, &ask, mode, &numbers, total, PlayerRollSource::Declared).ok()
         }
@@ -967,6 +993,44 @@ fn opt_target(cmd: &Value) -> Option<String> {
 /// следующей заявки: "dice" — кубы без модификатора ("2d6", "d4"), "mode" — "advantage" или
 /// "disadvantage", "count" — бросков за раз (лучи, атаки, попадания), "level" — круг ячейки
 /// заклинания, "cancel":true — снять. Новое объявление заменяет старое.
+/// Помеха, преимущество и d4 броска героя от состояний (0.13.0): атака — состояния героя и
+/// цели (ближняя ли — по дальности атаки листа), проверка — отравлен, испуган; спасбросок —
+/// опутан (ЛОВ), «Благословение» и «Порча».
+fn hero_roll_effects(
+    session: &Session,
+    label: &str,
+    target: &str,
+) -> dnd_engine::conditions::RollEffects {
+    use dnd_engine::conditions;
+    let Some(hero) = session.party().iter().find(|c| c.kind == dnd_engine::CharacterKind::Player)
+    else {
+        return conditions::RollEffects::default();
+    };
+    let own = &hero.profile.conditions;
+    let l = fold(label);
+    if l.starts_with("атак") {
+        let weapon = label.split_once(':').map_or("", |(_, w)| w.trim());
+        let details = hero.details();
+        let melee = crate::rolls::attack_named(&details.attacks, weapon)
+            .and_then(|a| conditions::melee_by_range("", &a.range));
+        // Несколько целей через запятую — состояния первой.
+        let first = target.split(',').next().unwrap_or("").trim();
+        let target_conditions =
+            if first.is_empty() { Vec::new() } else { session.fighter_conditions(first) };
+        return conditions::attack(own, &target_conditions, melee);
+    }
+    if ["урон", "лечен", "кост", "инициатив", "спасбросок от смерт"]
+        .iter()
+        .any(|w| l.starts_with(w))
+    {
+        return conditions::RollEffects::default();
+    }
+    if let Some(ability) = l.strip_prefix("спасбросок") {
+        return conditions::save(own, ability.trim());
+    }
+    conditions::check(own)
+}
+
 pub fn expect_roll(session: &mut Session, cmd: &Value) -> Result<String, String> {
     if cmd.get("cancel").and_then(Value::as_bool) == Some(true) {
         session.set_expected_roll(None);
@@ -1040,11 +1104,45 @@ pub fn expect_roll(session: &mut Session, cmd: &Value) -> Result<String, String>
         dice = sheet.dice.clone();
     }
     let mode = text_of(cmd, "mode");
-    let mode = match Mode::parse(mode) {
-        Some(Mode::Advantage) => "advantage",
-        Some(Mode::Disadvantage) => "disadvantage",
-        Some(Mode::Normal) => "",
+    let declared = match Mode::parse(mode) {
+        Some(m) => m,
         None => return Err(format!("неизвестный mode «{mode}»: advantage или disadvantage")),
+    };
+    // Состояния героя и цели — помеха, преимущество, d4 (0.13.0): движок решает сам, слово
+    // мастера складывается с ними.
+    let effects = if sheet.d20 {
+        hero_roll_effects(session, &sheet.label, &target).with_mode(
+            match declared {
+                Mode::Advantage => dnd_engine::conditions::Mode::Advantage,
+                Mode::Disadvantage => dnd_engine::conditions::Mode::Disadvantage,
+                Mode::Normal => dnd_engine::conditions::Mode::Normal,
+            },
+            "по слову мастера",
+        )
+    } else {
+        dnd_engine::conditions::RollEffects::default()
+    };
+    let mode = match effects.mode() {
+        dnd_engine::conditions::Mode::Advantage => "advantage",
+        dnd_engine::conditions::Mode::Disadvantage => "disadvantage",
+        dnd_engine::conditions::Mode::Normal => "",
+    };
+    let bonus = if effects.bless != 0 {
+        effects.bless * i32::try_from(session.roll_die(4)).unwrap_or(0)
+    } else {
+        0
+    };
+    // Пометка — только если есть что сказать сверх слова мастера.
+    let note = if effects
+        .advantage
+        .iter()
+        .chain(&effects.disadvantage)
+        .any(|w| w.as_str() != "по слову мастера")
+        || effects.bless != 0
+    {
+        effects.note()
+    } else {
+        String::new()
     };
     let roll = ExpectedRoll {
         what: sheet.label.clone(),
@@ -1053,6 +1151,8 @@ pub fn expect_roll(session: &mut Session, cmd: &Value) -> Result<String, String>
         count: if count > 1 { count } else { 0 },
         level,
         target: target.clone(),
+        bonus,
+        note: note.clone(),
     };
     let kind = if dice.is_empty() { "d20".to_string() } else { dice };
     let times = if count > 1 { format!(" ×{count}") } else { String::new() };
@@ -1064,6 +1164,10 @@ pub fn expect_roll(session: &mut Session, cmd: &Value) -> Result<String, String>
     let aim = if target.is_empty() { String::new() } else { format!(" → {target}") };
     let mut line =
         format!("Объявлен бросок игрока: {}{aim} ({kind}{times}{mode}){dice_note}", sheet.label);
+    if !note.is_empty() {
+        let d4 = if bonus != 0 { format!(", d4 = {}", bonus.abs()) } else { String::new() };
+        line.push_str(&format!(" — состояния: {note}{d4}; движок учтёт сам"));
+    }
     // Урон заклинания со спасброском, а спасбросок цели недавно не брошен (0.11.2: второе
     // «Священное пламя» — «огонь накрывает его» без броска).
     if session.in_combat() && !session.foe_saved_lately() {
@@ -1325,6 +1429,32 @@ mod tests {
         assert!(expect_roll(&mut s, &json!({"cmd":"expect_roll","what":"Полёт"})).is_err());
         assert!(expect_roll(&mut s, &json!({"cmd":"expect_roll","what":"Сила","dice":"1d6+2"}))
             .is_err());
+    }
+
+    #[test]
+    fn hero_conditions_set_the_mode_and_bless_adds_a_die() {
+        let mut s = session();
+        let hero = crate::rolls::hero(&s).unwrap().0;
+        s.set_condition(&hero, "Отравлен", true).unwrap();
+        let line =
+            expect_roll(&mut s, &json!({"cmd":"expect_roll","what":"Внимательность"})).unwrap();
+        assert!(line.contains("помеха: отравлен"), "{line}");
+        assert_eq!(s.expected_roll().unwrap().mode, "disadvantage");
+        // Слово мастера о преимуществе гасит помеху.
+        expect_roll(
+            &mut s,
+            &json!({"cmd":"expect_roll","what":"Внимательность","mode":"advantage"}),
+        )
+        .unwrap();
+        assert_eq!(s.expected_roll().unwrap().mode, "");
+        // «Благословение» — d4 в итог спасброска.
+        s.set_condition(&hero, "Отравлен", false).unwrap();
+        s.set_condition(&hero, "благословение", true).unwrap();
+        expect_roll(&mut s, &json!({"cmd":"expect_roll","what":"спасбросок ЛОВ"})).unwrap();
+        let bonus = s.expected_roll().unwrap().bonus;
+        assert!((1..=4).contains(&bonus), "{bonus}");
+        let plain = read(&s, "10").roll.unwrap();
+        assert!(plain.mode.contains("Благословение"), "{}", plain.mode);
     }
 
     #[test]

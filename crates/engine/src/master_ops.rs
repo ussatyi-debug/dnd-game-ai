@@ -420,6 +420,7 @@ impl Session {
             // Пока кто-то получает урон, бой точно идёт.
             self.turn_damage = true;
         }
+        let in_combat = self.combat.is_some();
         let c = self.character_mut(id)?;
         let name = c.name.clone();
         let was_down = c.hit_points.current == 0;
@@ -445,6 +446,11 @@ impl Session {
                             .any(|x| x.to_lowercase().contains("без сознания"))
                     {
                         c.profile.conditions.push("Без сознания".into());
+                        // Без сознания — и лежит (2024): после подъёма атаки с помехой, пока
+                        // не встанет (0.13.0).
+                        if !c.profile.conditions.iter().any(|x| x == "Лежит ничком") {
+                            c.profile.conditions.push("Лежит ничком".into());
+                        }
                     }
                     // Урон на 0 хитов — провал спасброска от смерти (0.11.2).
                     if was_down && n > absorbed {
@@ -475,7 +481,10 @@ impl Session {
                         c.profile.death_failures = 0;
                         c.profile.conditions.retain(|x| {
                             let x = x.to_lowercase();
-                            !x.contains("без сознания") && !x.starts_with("стабил")
+                            !x.contains("без сознания")
+                                && !x.starts_with("стабил")
+                                // Вне боя поднятый встаёт сам.
+                                && !(!in_combat && x.starts_with("лежит"))
                         });
                     }
                     format!("лечение {n}")

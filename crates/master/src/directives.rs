@@ -1015,6 +1015,21 @@ fn run(session: &mut Session, cmd: &Value) -> Result<String, String> {
     if let Some(result) = run_global(session, name, cmd) {
         return result;
     }
+    // Состояние противника или союзника в бою (0.13.0): «Лежит ничком», «Ослеплён» — движок
+    // учитывает их в готовых атаках и бросках героя.
+    if name == "condition" {
+        let who = text_field(cmd, "character")?;
+        if find_character(session, who).is_err() {
+            let result = if let Some(c) = opt_text(cmd, "add") {
+                session.set_fighter_condition(who, c, true)
+            } else if let Some(c) = opt_text(cmd, "remove") {
+                session.set_fighter_condition(who, c, false)
+            } else {
+                return Err("нужно поле «add» или «remove»".into());
+            };
+            return engine(result);
+        }
+    }
     let character = find_character(session, text_field(cmd, "character")?)?;
     match name {
         "cast" => {

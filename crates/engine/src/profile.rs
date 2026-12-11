@@ -207,7 +207,7 @@ pub struct HitDice {
 }
 
 /// Состояния 5e (истощение хранится отдельно уровнем).
-pub const CONDITIONS: [&str; 16] = [
+pub const CONDITIONS: [&str; 18] = [
     "Ослеплён",
     "Очарован",
     "Оглох",
@@ -225,6 +225,9 @@ pub const CONDITIONS: [&str; 16] = [
     // 0.11.3: на 0 хитов — три успеха спасбросков от смерти, три провала.
     "Стабилен",
     "Мёртв",
+    // 0.13.0: d4 к атакам и спасброскам — движок прибавляет или вычитает сам.
+    "Благословлён",
+    "Порча",
 ];
 
 /// Полный лист (исходные данные).
@@ -566,20 +569,16 @@ impl Character {
             self.profile.exhaustion = if active { level } else { 0 };
             return Ok(format!("{}: истощение {}", self.name, self.profile.exhaustion));
         }
-        let fold = |s: &str| s.to_lowercase().replace('ё', "е");
-        let lower = fold(&lower);
-        let canonical = CONDITIONS
-            .iter()
-            .find(|c| fold(c) == lower || fold(c).starts_with(&lower))
+        let canonical = canonical_condition(name)
             .ok_or_else(|| EngineError::UnknownCondition(name.to_string()))?;
         let list = &mut self.profile.conditions;
         // «Мёртв» — вместо «Без сознания» и «Стабилен» (0.11.3).
-        if active && *canonical == "Мёртв" {
+        if active && canonical == "Мёртв" {
             list.retain(|c| c != "Без сознания" && c != "Стабилен");
         }
         if active {
             if !list.iter().any(|c| c == canonical) {
-                list.push((*canonical).to_string());
+                list.push(canonical.to_string());
             }
             Ok(format!("{}: состояние «{canonical}»", self.name))
         } else {
@@ -587,6 +586,26 @@ impl Character {
             Ok(format!("{}: снято состояние «{canonical}»", self.name))
         }
     }
+}
+
+/// Название состояния из списка по слову мастера: «лежит», «сбит с ног» — «Лежит ничком»,
+/// «благословение» — «Благословлён» (0.13.0). Истощение сюда не входит (оно уровнем).
+pub fn canonical_condition(name: &str) -> Option<&'static str> {
+    let fold = |s: &str| s.trim().to_lowercase().replace('ё', "е");
+    let lower = fold(name);
+    let lower = match lower.as_str() {
+        l if l.starts_with("сбит") || l.starts_with("опрокинут") || l.starts_with("лежит") => {
+            "лежит ничком".to_string()
+        }
+        l if l.starts_with("благослов") => "благословлен".to_string(),
+        l if l.starts_with("оглушен") => "ошеломлен".to_string(),
+        l if l.starts_with("скован") || l.starts_with("связан") => "опутан".to_string(),
+        l => l.to_string(),
+    };
+    if lower.is_empty() {
+        return None;
+    }
+    CONDITIONS.iter().copied().find(|c| fold(c) == lower || fold(c).starts_with(&lower))
 }
 
 /// Безоружный удар по правилам 2024 года: Сила + мастерство, урон 1 + Сила дробящий, без куба.

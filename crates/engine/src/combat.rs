@@ -235,6 +235,10 @@ pub struct Fighter {
     /// Атаки за ход полями (пак 0.12.0, H3).
     #[cfg_attr(feature = "serde", serde(default))]
     pub plan: AttackPlan,
+    /// Состояния противника или союзника (у членов отряда — в листе): «Лежит ничком»,
+    /// «Ослеплён», «Благословлён» (пак 0.13.0).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub conditions: Vec<String>,
 }
 
 impl Fighter {
@@ -537,6 +541,68 @@ impl Session {
         self.combat.as_ref()
     }
 
+    /// Состояния бойца: у члена отряда — из листа, у противника и союзника — из боя (0.13.0).
+    pub fn fighter_conditions(&self, name: &str) -> Vec<String> {
+        let Some(c) = self.combat.as_ref() else {
+            return self
+                .party
+                .iter()
+                .find(|p| p.name == name)
+                .map(|p| p.profile.conditions.clone())
+                .unwrap_or_default();
+        };
+        let Some(i) = c.find(name) else {
+            return self
+                .party
+                .iter()
+                .find(|p| p.name == name)
+                .map(|p| p.profile.conditions.clone())
+                .unwrap_or_default();
+        };
+        let f = &c.fighters[i];
+        if f.party_id.is_empty() {
+            return f.conditions.clone();
+        }
+        self.party
+            .iter()
+            .find(|p| p.id == f.party_id)
+            .map(|p| p.profile.conditions.clone())
+            .unwrap_or_default()
+    }
+
+    /// Состояние противника или союзника в бою (`condition` с именем бойца, 0.13.0): «Лежит
+    /// ничком», «Ослеплён», «Благословлён»… Названия — как у членов отряда.
+    pub fn set_fighter_condition(
+        &mut self,
+        name: &str,
+        condition: &str,
+        active: bool,
+    ) -> Result<String, EngineError> {
+        let result = (|| {
+            let combat = self
+                .combat
+                .as_mut()
+                .ok_or_else(|| EngineError::CharacterNotFound(name.to_string()))?;
+            let i = combat
+                .find(name)
+                .filter(|&i| combat.fighters[i].party_id.is_empty())
+                .ok_or_else(|| EngineError::CharacterNotFound(name.to_string()))?;
+            let canonical = crate::profile::canonical_condition(condition)
+                .ok_or_else(|| EngineError::UnknownCondition(condition.trim().to_string()))?;
+            let f = &mut combat.fighters[i];
+            if active {
+                if !f.conditions.iter().any(|c| c == canonical) {
+                    f.conditions.push(canonical.to_string());
+                }
+                Ok(format!("{}: состояние «{canonical}»", f.name))
+            } else {
+                f.conditions.retain(|c| c != canonical);
+                Ok(format!("{}: снято состояние «{canonical}»", f.name))
+            }
+        })();
+        self.logged(result, Clone::clone, || format!("состояние, {name}"))
+    }
+
     /// Участник не может действовать по заметкам мастера («недееспособен», «без сознания»,
     /// «оглушён», «парализован», «окаменел») или выбыл из боя — пометка к его атаке.
     pub fn fighter_incapacitated(&self, name: &str) -> bool {
@@ -544,6 +610,9 @@ impl Session {
         let Some(i) = c.find(name) else { return false };
         let f = &c.fighters[i];
         if f.status != FighterStatus::Active {
+            return true;
+        }
+        if crate::conditions::incapacitated(&self.fighter_conditions(name)) {
             return true;
         }
         let notes = fold(&f.notes);
@@ -657,9 +726,14 @@ impl Session {
                     // критом); порог — из листа: Чемпион 19/18, Великий Окуляр — заклинания
                     // на 19 (0.11.3). Автопопадание — только натуральная 20.
                     let (threshold, source) = self.hero_crit_threshold(&hero_id, &roll.label);
-                    let crit = natural.is_some_and(|n| {
-                        n == 20 || (hit && i64::from(n) >= threshold)
-                    });
+                    let auto_crit = hit && self.hero_auto_crit(&hero_id, &roll.label, t);
+                    let crit = auto_crit
+                        || natural.is_some_and(|n| n == 20 || (hit && i64::from(n) >= threshold));
+                    let source = if auto_crit && natural != Some(20) {
+                        Some("вплотную по беспомощной цели".to_string())
+                    } else {
+                        source
+                    };
                     self.hero_last_attack = Some((self.master_turn, crit));
                     self.hero_series = None;
                     let die = match natural {
@@ -1267,6 +1341,29 @@ impl Session {
         c.crit_threshold(spell)
     }
 
+    /// Попадание героя вплотную по парализованному или лежащему без сознания — крит (0.13.0).
+    /// Ближняя ли атака — по дальности атаки листа.
+    fn hero_auto_crit(&self, hero_id: &str, label: &str, target: &str) -> bool {
+        let conds = self.fighter_conditions(target);
+        let (paralyzed, out) = (
+            crate::conditions::has(&conds, "парализован"),
+            crate::conditions::has(&conds, "без сознания"),
+        );
+        if !paralyzed && !out {
+            return false;
+        }
+        let Ok(c) = self.character(hero_id) else { return false };
+        let name = label.split_once(':').map_or(label, |(_, rest)| rest);
+        let name = fold(name.split('→').next().unwrap_or(name).trim());
+        let Some(a) = c.profile.attacks.iter().find(|a| {
+            let n = fold(&a.name);
+            !n.is_empty() && name.starts_with(&n)
+        }) else {
+            return false;
+        };
+        crate::conditions::melee_by_range("", &a.range) == Some(true)
+    }
+
     /// Атак за действие у героя для оружейной атаки `label` (Дополнительная атака); заклинание
     /// или неизвестная атака — 1.
     fn hero_weapon_attacks(&self, hero_id: &str, label: &str) -> usize {
@@ -1814,6 +1911,14 @@ impl Session {
         self.turns_since_chronicle = since;
         self.combat = None;
         self.initiative.clear();
+        // Бой кончился: «Благословение» и «Порча» (концентрация до минуты) спадают, лежавшие
+        // встают (0.13.0).
+        for c in &mut self.party {
+            c.profile.conditions.retain(|x| {
+                let x = fold(x);
+                !x.starts_with("благослов") && !x.starts_with("порча") && !x.starts_with("лежит")
+            });
+        }
         if self.scene.mood == Mood::Battle {
             self.scene.mood = Mood::Calm;
         }
@@ -2124,6 +2229,15 @@ impl Session {
             }
             if f.hidden {
                 line.push_str(" — скрыт: инициатива с преимуществом");
+            }
+            // Состояния (0.13.0): помеху и преимущество от них движок учитывает сам.
+            let conditions: Vec<String> = self
+                .fighter_conditions(&f.name)
+                .into_iter()
+                .filter(|c| !matches!(c.as_str(), "Без сознания" | "Стабилен" | "Мёртв"))
+                .collect();
+            if !conditions.is_empty() {
+                line.push_str(&format!(" — состояния: {}", conditions.join(", ")));
             }
             if !f.notes.is_empty() {
                 line.push_str(&format!(". {}", f.notes));
