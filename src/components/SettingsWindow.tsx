@@ -1,6 +1,6 @@
 // Окно «Настройки»: игра, озвучка, музыка и ИИ-мастер.
 
-import { gamePrefs, setGamePrefs, type GamePrefs, type ReadySignal } from "../lib/gamePrefs";
+import { askNotifyPermission, gamePrefs, setGamePrefs, type GamePrefs, type ReadySignal } from "../lib/gamePrefs";
 import { useEffect, useState } from "react";
 import { DEFAULT_CHARACTERS, DEFAULT_PRONUNCIATIONS, saveTtsSettings, type Gender, type TtsSettings } from "../lib/tts";
 import TtsEnginePanel from "./TtsEnginePanel";
@@ -46,6 +46,7 @@ const SIGNALS: [ReadySignal, string][] = [
   ["off", "Нет"],
   ["sound", "Звук"],
   ["vibrate", "Вибрация"],
+  ["notify", "Уведомление"],
 ];
 
 function GameSettingsPanel() {
@@ -101,14 +102,19 @@ function GameSettingsPanel() {
               <button
                 key={id}
                 type="button"
-                onClick={() => update({ readySignal: id })}
+                onClick={() => {
+                  update({ readySignal: id });
+                  if (id === "notify") void askNotifyPermission();
+                }}
                 className={`rounded-md border px-3 py-1 text-xs ${prefs.readySignal === id ? "border-gold bg-gold/15 text-gold" : "border-edge text-muted hover:text-parchment"}`}
               >
                 {label}
               </button>
             ))}
           </div>
-          <span className="block text-xs text-muted">Где вибрации нет (ПК), вместо неё — звук.</span>
+          <span className="block text-xs text-muted">
+            Где вибрации нет (ПК), вместо неё — звук. «Уведомление» — системное, когда игра свёрнута; на экране — звук.
+          </span>
         </div>
       </section>
       <section className="space-y-3">

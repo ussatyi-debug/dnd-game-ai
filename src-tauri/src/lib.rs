@@ -1313,6 +1313,8 @@ pub fn run() {
     }));
     builder
         .plugin(tauri_plugin_opener::init())
+        // Сигнал готовности системным уведомлением, когда игра свёрнута (0.13.0).
+        .plugin(tauri_plugin_notification::init())
         .manage(Mutex::new(Session::default()))
         .setup(|app| {
             let path = app.path().app_config_dir().ok().map(|dir| dir.join("ai-settings.json"));

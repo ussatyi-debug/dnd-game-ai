@@ -1,7 +1,7 @@
 // Настройки игры (меню «Настройки» → «Игра»): ввод заявки, броски, вид чата, сигнал готовности,
 // поведение звука при сворачивании. Хранятся на устройстве, действуют сразу.
 
-export type ReadySignal = "off" | "sound" | "vibrate";
+export type ReadySignal = "off" | "sound" | "vibrate" | "notify";
 
 export interface GamePrefs {
   /** Enter отправляет заявку (перенос строки — Shift+Enter). */
@@ -53,7 +53,7 @@ function load(): GamePrefs {
       return {
         ...DEFAULT_GAME_PREFS,
         ...stored,
-        readySignal: signal === "sound" || signal === "vibrate" ? signal : "off",
+        readySignal: signal === "sound" || signal === "vibrate" || signal === "notify" ? signal : "off",
       };
     }
     const oldEnter = window.localStorage.getItem(OLD_ENTER_KEY);
@@ -84,9 +84,53 @@ export function subscribeGamePrefs(fn: (p: GamePrefs) => void): () => void {
 }
 
 /** Короткий сигнал «ответ готов»: звук или вибрация (где её нет — звук). */
+/** Разрешение на системные уведомления (0.13.0): в приложении — плагин Tauri, в браузере —
+ *  Notification API. Спрашивается, когда игрок выбирает «Уведомление». */
+export async function askNotifyPermission(): Promise<boolean> {
+  try {
+    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      if (await invoke<boolean>("plugin:notification|is_permission_granted")) return true;
+      return (await invoke<string>("plugin:notification|request_permission")) === "granted";
+    }
+    if (typeof Notification === "undefined") return false;
+    if (Notification.permission === "granted") return true;
+    return (await Notification.requestPermission()) === "granted";
+  } catch {
+    return false;
+  }
+}
+
+/** Системное уведомление «Мастер ответил» — когда игра свёрнута (0.13.0). */
+async function notifyReady(): Promise<boolean> {
+  const title = "Наследие дома Стрэндж";
+  const body = "Мастер ответил — ваш ход";
+  try {
+    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("plugin:notification|notify", { options: { title, body } });
+      return true;
+    }
+    if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+      new Notification(title, { body });
+      return true;
+    }
+  } catch {
+    // Уведомление недоступно — звук.
+  }
+  return false;
+}
+
 export function readySignal() {
   const kind = prefs.readySignal;
   if (kind === "off") return;
+  // Свёрнута — системное уведомление; на экране — звук (0.13.0).
+  if (kind === "notify" && typeof document !== "undefined" && document.hidden) {
+    void notifyReady().then((ok) => {
+      if (!ok) playTone();
+    });
+    return;
+  }
   if (kind === "vibrate" && typeof navigator !== "undefined" && "vibrate" in navigator) {
     try {
       if (navigator.vibrate([60, 80, 60])) return;
@@ -94,6 +138,10 @@ export function readySignal() {
       // Вибрации нет — звук.
     }
   }
+  playTone();
+}
+
+function playTone() {
   try {
     const ctx = new AudioContext();
     const tone = (freq: number, at: number) => {
