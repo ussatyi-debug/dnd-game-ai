@@ -74,7 +74,7 @@ jobs:
           cargo clippy -p dnd-engine-web -p dnd-master --all-targets -- -D warnings
           cargo test -p dnd-engine-web -p dnd-master
       - name: Сборка wasm
-        run: cargo build -p dnd-engine-web --release --target wasm32-unknown-unknown
+        run: cargo build -p dnd-engine-web --profile web --target wasm32-unknown-unknown
       - uses: actions/setup-node@v4
         with:
           node-version: 22

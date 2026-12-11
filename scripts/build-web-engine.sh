@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Веб-движок: wasm → JavaScript (src/generated/engine-web.js). Общий для CI и прогона мастера.
-# Нужны: собранный target/wasm32-unknown-unknown/release/dnd_engine_web.wasm и npm install.
+# Нужны: собранный target/wasm32-unknown-unknown/web/dnd_engine_web.wasm и npm install.
 set -uo pipefail
 mkdir -p src/generated
-WASM=target/wasm32-unknown-unknown/release/dnd_engine_web.wasm
+WASM=target/wasm32-unknown-unknown/web/dnd_engine_web.wasm
 ALIGNED=target/dnd_engine_web.aligned.wasm
 OUT=src/generated/engine-web.js
 FEATURES="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext \

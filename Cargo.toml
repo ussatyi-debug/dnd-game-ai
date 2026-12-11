@@ -12,3 +12,8 @@ repository = "https://github.com/ussatyi-debug/dnd-game-ai"
 lto = true
 codegen-units = 1
 strip = true
+
+# Веб-движок (wasm → JavaScript): размер важнее скорости — пошаговая игра.
+[profile.web]
+inherits = "release"
+opt-level = "s"
