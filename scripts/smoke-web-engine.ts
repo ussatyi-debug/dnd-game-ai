@@ -28,11 +28,20 @@ assert.ok(reroll.value >= 1 && reroll.value <= 20);
 // Везунчик 2024: очков по бонусу мастерства (+5 по листу владельца).
 assert.equal(reroll.lucky.current, 4);
 
-const rested = engine.call<{ characters: { id: string; restored: string[] }[] }>({
-  cmd: "take_rest",
-  kind: "long",
+// Отдых — только командой мастера (кнопок отдыха нет с 0.13.0).
+const rested = engine.call<{ actions: { ok: boolean; summary: string }[] }>({
+  cmd: "master_apply",
+  text: 'Ночлег.\n```engine\n{"cmd":"rest","kind":"long"}\n```',
+  rolled: [],
+  player: "",
 });
-assert.ok(rested.characters[0]?.restored.includes("Везунчик"));
+assert.ok(rested.actions.some((a) => a.ok), JSON.stringify(rested.actions));
+const lucky = engine.call<{ resources: { id: string; current: number }[] }>({ cmd: "character_sheet", id: "pc.nikis" });
+assert.equal(lucky.resources[0]?.current, 5);
+
+// Покупка по прайсу кнопкой (0.13.0).
+const bought = engine.call<string[]>({ cmd: "player_buy", item: "Кинжал", price: "2 зм", quantity: 1 });
+assert.ok(bought[0]?.startsWith("Куплено по прайсу"), JSON.stringify(bought));
 
 const party = engine.call<{ members: unknown[]; treasury_total: number }>({ cmd: "party" });
 assert.equal(party.members.length, 6);
