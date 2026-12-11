@@ -301,6 +301,8 @@ export function saveState(): Promise<unknown> {
 /** Запрос мастеру на ход: системный текст сцены (неизменный до смены сцены) и последняя реплика. */
 export interface MasterRequest {
   system: string;
+  /** Блоки системного текста: кодекс, снимок сцены, правила боя (только в бою). */
+  system_parts?: string[];
   turn: string;
   /** Итог броска героя, внесённого движком в бой, — строкой в чат (0.11.3). */
   hero_roll?: string | null;

@@ -221,6 +221,8 @@ export async function webAiGenerate(
   system: string,
   history: { role: ChatRole; text: string }[],
   signal: AbortSignal,
+  parts?: string[],
+  show?: (text: string) => void,
 ): Promise<string> {
   const provider = state.provider;
   const model = state.model;
@@ -282,42 +284,48 @@ export async function webAiGenerate(
   }
 
   if (provider === "anthropic") {
-    const messages = dialog.map((m) => ({
-      role: m.role === "player" ? "user" : "assistant",
-      content: m.text.trim(),
-    }));
+    // Как в приложении (src-tauri/src/ai/anthropic.rs, H5, 0.13.0): каждый блок системного
+    // текста (кодекс, снимок сцены, правила боя) и история до текущего хода — со своей меткой
+    // кэша на час.
+    const mark = { type: "ephemeral", ttl: "1h" };
+    const cacheAt = dialog.length - 2;
+    const messages: { role: string; content: string | { type: string; text: string; cache_control: typeof mark }[] }[] =
+      dialog.map((m, i) => {
+        const role = m.role === "player" ? "user" : "assistant";
+        const text = m.text.trim();
+        return i === cacheAt ? { role, content: [{ type: "text", text, cache_control: mark }] } : { role, content: text };
+      });
     if (messages.at(-1)?.role === "assistant") messages.push({ role: "user", content: "Продолжай." });
-    const body = await request(
-      "https://api.anthropic.com/v1/messages",
-      {
-        method: "POST",
-        signal,
-        headers: {
-          "Content-Type": "application/json",
-          "x-api-key": key,
-          "anthropic-version": "2023-06-01",
-          ...CLAUDE_BROWSER,
-        },
-        body: JSON.stringify({
-          model,
-          // Как в приложении (src-tauri/src/ai/anthropic.rs): запас на размышления и низкая
-          // глубина у сильных моделей семейства 5 (0.12.0, тест на Sonnet 5.5 в веб-версии:
-          // по умолчанию модель размышляла на «high», лимит 8192 уходил на размышления, ход
-          // обрывался на «[[» или не приходил вовсе).
-          max_tokens: 16000,
-          ...(claudeEffort(model) ? { output_config: { effort: claudeEffort(model) } } : {}),
-          // Кодекс и снимок сцены не меняются внутри сцены — помечаем их для кэша.
-          system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
-          messages,
-        }),
+    const blocks = (parts && parts.length ? parts : [system])
+      .filter((p) => p.trim())
+      .map((text) => ({ type: "text", text, cache_control: mark }));
+    const effort = claudeEffort(model);
+    // Поток — у сильных моделей, как в приложении: текст виден, пока мастер пишет.
+    const stream = Boolean(show) && effort !== undefined;
+    const init: RequestInit = {
+      method: "POST",
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": key,
+        "anthropic-version": "2023-06-01",
+        ...CLAUDE_BROWSER,
       },
-      "Claude",
-    );
-    const parts = (body.content as { type: string; text?: string }[]) ?? [];
-    const text = parts.filter((p) => p.type === "text").map((p) => p.text ?? "").join("");
+      body: JSON.stringify({
+        model,
+        // Запас на размышления и низкая глубина у сильных моделей семейства 5 (0.12.0, тест на
+        // Sonnet 5.5 в веб-версии: по умолчанию модель размышляла на «high», лимит 8192 уходил
+        // на размышления, ход обрывался на «[[» или не приходил вовсе).
+        max_tokens: 16000,
+        ...(effort ? { output_config: { effort } } : {}),
+        ...(stream ? { stream: true } : {}),
+        system: blocks,
+        messages,
+      }),
+    };
+    const { text, stop } = stream ? await claudeStream(init, show!) : await claudeOnce(init);
     // Ответ оборван на середине (0.12.0, тест на Sonnet: ход кончился на «[[», и движок принял
     // половину рассказа): такой ответ не применяем — игрок повторит ход.
-    const stop = String(body.stop_reason ?? "");
     if (stop && stop !== "end_turn" && stop !== "stop_sequence") {
       devLog.add("warning", `Claude: ответ оборван (stop_reason: ${stop})`, text.slice(-300));
       if (stop === "refusal") throw new Error("Claude прервал ответ на середине — повторите ход");
@@ -352,6 +360,68 @@ export async function webAiGenerate(
 }
 
 /** Глубина размышлений Claude, как в приложении: «low» у сильных моделей семейства 5. */
+/** Ответ Claude целиком. */
+async function claudeOnce(init: RequestInit): Promise<{ text: string; stop: string }> {
+  const body = await request("https://api.anthropic.com/v1/messages", init, "Claude");
+  const parts = (body.content as { type: string; text?: string }[]) ?? [];
+  const text = parts.filter((p) => p.type === "text").map((p) => p.text ?? "").join("");
+  return { text, stop: String(body.stop_reason ?? "") };
+}
+
+/** Ответ Claude потоком (события SSE): `show` получает накопленный текст (H5, 0.13.0). */
+async function claudeStream(init: RequestInit, show: (text: string) => void): Promise<{ text: string; stop: string }> {
+  if (insideClaude()) return claudeOnce(init);
+  let response: Response;
+  try {
+    response = await fetch("https://api.anthropic.com/v1/messages", init);
+  } catch {
+    throw new Error("Нет связи с Claude — проверьте интернет");
+  }
+  if (!response.ok || !response.body) {
+    const body = (await response.json().catch(() => ({}))) as { error?: { message?: string } };
+    const message = body.error?.message ?? "без подробностей";
+    if (response.status === 401 || response.status === 403) throw new Error(`Ключ не принят (${response.status}): ${message}`);
+    if (response.status === 429) throw new Error(`Превышен лимит запросов или закончилась квота: ${message}`);
+    throw new Error(`Ошибка ${response.status}: ${message}`);
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let text = "";
+  let stop = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let end: number;
+    while ((end = buffer.indexOf("\n\n")) >= 0) {
+      const event = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      const data = event
+        .split("\n")
+        .filter((l) => l.startsWith("data:"))
+        .map((l) => l.slice(5).trim())
+        .join("");
+      if (!data) continue;
+      let e: { type?: string; delta?: { type?: string; text?: string; stop_reason?: string }; error?: { message?: string } };
+      try {
+        e = JSON.parse(data);
+      } catch {
+        continue;
+      }
+      if (e.type === "content_block_delta" && e.delta?.type === "text_delta" && e.delta.text) {
+        text += e.delta.text;
+        show(text);
+      } else if (e.type === "message_delta" && e.delta?.stop_reason) {
+        stop = e.delta.stop_reason;
+      } else if (e.type === "error") {
+        throw new Error(`Claude: ${e.error?.message ?? "ошибка потока"}`);
+      }
+    }
+  }
+  return { text, stop };
+}
+
 function claudeEffort(model: string): string | undefined {
   const family5 = ["fable-5", "opus-5", "sonnet-5", "haiku-5", "mythos-5"].some((k) => model.includes(k));
   const strong = ["fable", "opus", "sonnet", "mythos"].some((k) => model.includes(k));

@@ -174,6 +174,8 @@ type PageGenerator = (
   history: { role: "player" | "master"; text: string }[],
   show: (text: string) => void,
   signal: AbortSignal,
+  /** Блоки системного текста по отдельности — для кэша Claude (H5, 0.13.0). */
+  parts?: string[],
 ) => Promise<string>;
 const HERO_PLAYER = "pc.hero";
 
@@ -832,7 +834,7 @@ export default function App() {
     }
     if (masterMode === "browser") {
       sendInPage(
-        (system, history, _show, signal) => webAiGenerate(system, history, signal),
+        (system, history, show, signal, parts) => webAiGenerate(system, history, signal, parts, show),
         ai?.model ?? "Мастер",
         playerMessage,
       );
@@ -1029,12 +1031,14 @@ export default function App() {
     };
     const history = historyWith(playerMessage);
     let system = "";
+    let parts: string[] = [];
     const withRolls = async (req: MasterRequest) => {
       system = req.system;
+      parts = req.system_parts ?? [];
       heroLine = req.hero_roll ?? "";
       history[history.length - 1] = { role: "player", text: req.turn };
       for (let round = 0; ; round++) {
-        const text = await gen(system, history, showWith, controller.signal);
+        const text = await gen(system, history, showWith, controller.signal, parts);
         raw.push(text);
         const r = round < MAX_ROLL_ROUNDS ? await masterRolls(text) : null;
         if (!r) return text;
@@ -1066,7 +1070,7 @@ export default function App() {
         if (request) {
           history.push({ role: "master", text }, { role: "player", text: request });
           try {
-            const fix = await gen(system, history, () => undefined, controller.signal);
+            const fix = await gen(system, history, () => undefined, controller.signal, parts);
             raw.push(fix);
             const fixed = await masterRepair(fix);
             turn.actions.push(...fixed.map((a) => ({ ...a, summary: `исправлено: ${a.summary}` })));
@@ -1081,7 +1085,7 @@ export default function App() {
           history.length = baseLen;
           history.push({ role: "master", text }, { role: "player", text: check });
           try {
-            const fix = await gen(system, history, () => undefined, controller.signal);
+            const fix = await gen(system, history, () => undefined, controller.signal, parts);
             raw.push(fix);
             const fixed = await masterApplyTurnCheck(fix);
             if (fixed.text) {
