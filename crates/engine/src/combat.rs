@@ -2795,6 +2795,12 @@ mod tests {
         s.start_combat(vec![foe("Тролль", 94)], false, &[]).unwrap();
         let line = s.downed_lines().join("\n");
         assert!(line.contains("на 0 хитов в бою") && line.contains("провалов 0 из 3"), "{line}");
+        // Стабильный герой в бою лежит до лечения: спутникам по-прежнему велено поднимать.
+        s.character_mut(&hero).unwrap().profile.conditions.push("Стабилен".into());
+        let lines = s.downed_lines();
+        let line = lines.iter().find(|l| l.starts_with("Сэр Никис")).unwrap();
+        assert!(line.contains("стабилен") && line.contains("сам идёт поднимать"), "{line}");
+        assert!(!line.contains("провалов"), "{line}");
     }
 
     #[test]
