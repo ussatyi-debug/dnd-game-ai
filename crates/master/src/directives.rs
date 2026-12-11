@@ -1395,8 +1395,15 @@ fn drop_service_sentences(text: &str) -> String {
     for line in text.lines() {
         let t = line.trim();
         let opens = t.starts_with("((");
-        let skip =
-            aside || opens || t.contains("[[") || t.starts_with("[ДВИЖОК") || t.starts_with('>');
+        // Строки исходов движка («Ветеран → Никис — 21 (попадание) — … лежит на 0 хитов: …»)
+        // не трогаем: «0 хитов» принимался за пересказ чисел, и игрок не видел, как пал герой
+        // (0.12.1, тест 11.12.2026).
+        let skip = aside
+            || opens
+            || t.contains("[[")
+            || t.contains('→')
+            || t.starts_with("[ДВИЖОК")
+            || t.starts_with('>');
         if opens && !t.ends_with("))") {
             aside = true;
         } else if aside && t.ends_with("))") {
@@ -2132,6 +2139,10 @@ mod tests {
             "Он оседает на колено."
         );
         assert_eq!(drop_service_sentences("Семь стражей у ворот."), "Семь стражей у ворот.");
+        // Строка исхода движка с «0 хитов» остаётся: игрок должен видеть, как пал герой.
+        let fall = "Ветеран → Сэр Никис Стрэндж — 21 (попадание), урон 12 — Сэр Никис Стрэндж \
+падает без сознания (0 хитов)";
+        assert_eq!(drop_service_sentences(fall), fall);
         assert_eq!(
             drop_service_sentences("Игрок обещал: если не бросит — бьёт. Охранник скалится."),
             "Охранник скалится."
